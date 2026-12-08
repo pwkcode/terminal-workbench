@@ -1,0 +1,57 @@
+:root {
+  color-scheme: dark;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #181818;
+  color: #ccc;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, ul { margin: 0; }
+.workbench { display: grid; grid-template-columns: clamp(176px, 28vw, 266px) minmax(0, 1fr); height: 100dvh; }
+.sidebar { display: flex; flex-direction: column; min-height: 0; background: #1f1f1f; border-right: 1px solid #2b2b2b; }
+.sidebar-header, .bar { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 10px 0 14px; }
+h1, h2 { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+#session-list { overflow: auto; padding: 4px 0; list-style: none; }
+.session-row { display: flex; align-items: center; padding: 0 5px 0 10px; border-left: 2px solid transparent; }
+.session-row:hover { background: #292929; }
+.session-row.active { border-left-color: #0078d4; background: #333; color: #fff; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; }
+button:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
+button:disabled { opacity: .45; cursor: default; }
+.icon-button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 4px; font-size: 19px; line-height: 1; }
+.icon-button:hover { background: #454545; }
+.select-session { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 2px; min-height: 32px; min-width: 0; flex: 1; }
+.select-session span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select-session svg { flex: 0 0 16px; width: 16px; fill: none; stroke: currentColor; stroke-width: 1.25; }
+.close-session { flex-shrink: 0; font-size: 16px; color: #aaa; }
+.panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.bar { border-bottom: 1px solid #2b2b2b; gap: 8px; }
+h1 { align-self: stretch; display: flex; align-items: center; border-bottom: 1px solid #0078d4; }
+.profile { font-size: 12px; color: #aaa; }
+#terminal { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.terminal-pane { position: absolute; inset: 0; padding: 8px 12px; }
+.terminal-pane[inert] { visibility: hidden; }
+.mode { padding: 3px 12px; border-top: 1px solid #2b2b2b; color: #aaa; font-size: 12px; overflow-wrap: anywhere; }
+.empty { height: 100%; display: grid; gap: 12px; place-content: center; justify-items: center; }
+#open-empty { background: #0078d4; color: #fff; padding: 6px 12px; border-radius: 3px; }
+@media (max-width: 460px) { .sidebar-header { padding: 0 5px 0 8px; } .session-row { padding-left: 4px; } .select-session { gap: 4px; } .terminal-pane { padding: 5px; } }
+.sidebar-header h2 { margin-right: auto; }
+.icon-button svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.session-row .icon-button { flex: 0 0 26px; color: #b5b5b5; }
+.profile { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+dialog { color: inherit; background: #252526; border: 1px solid #515151; border-radius: 6px; width: min(390px, calc(100vw - 32px)); padding: 16px; box-shadow: 0 8px 30px #0008; }
+dialog::backdrop { background: #0006; }
+dialog h2 { font-size: 14px; text-transform: none; letter-spacing: normal; }
+dialog header, .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+dialog input { margin: 12px 0 0; width: 100%; padding: 7px 9px; font: inherit; color: #eee; background: #303031; border: 1px solid #666; border-radius: 3px; }
+dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
+.dialog-actions { justify-content: flex-end; margin-top: 15px; }
+.dialog-actions button { padding: 5px 12px; background: #393939; border-radius: 3px; }
+.dialog-actions .primary { background: #0966a8; color: white; }
+#archive-results { list-style: none; padding: 0; margin-top: 8px; max-height: min(46vh, 340px); overflow-y: auto; }
+#archive-results button { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; width: 100%; padding: 8px; text-align: left; }
+#archive-results button:hover, #archive-results button:focus-visible { background: #353535; }
+#archive-results span { min-width: 0; overflow-wrap: anywhere; }
+#archive-results small { flex-shrink: 0; color: #aaa; }
+#archive-message { margin: 8px 0 0; color: #bbb; }
+#archive-message:empty { display: none; }

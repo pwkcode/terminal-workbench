@@ -1,0 +1,289 @@
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::ptr::null_mut;
+use std::sync::Mutex;
+
+fn syscall(result: i32) -> io::Result<i32> {
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(result)
+    }
+}
+
+fn dimensions(cols: u16, rows: u16) -> io::Result<libc::winsize> {
+    if !(1..=1000).contains(&cols) || !(1..=1000).contains(&rows) {
+        return Err(io::Error::other(
+            "Terminal size must be 1–1000 cells per axis",
+        ));
+    }
+    Ok(libc::winsize {
+        ws_col: cols,
+        ws_row: rows,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    })
+}
+
+fn kill_if_present(pid: libc::pid_t) -> io::Result<()> {
+    match syscall(unsafe { libc::kill(pid, libc::SIGKILL) }) {
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+        result => result.map(|_| ()),
+    }
+}
+
+fn session_jobs(sid: libc::pid_t) -> io::Result<Vec<libc::pid_t>> {
+    let mut pids = vec![0; 1024];
+    loop {
+        let count = syscall(unsafe {
+            libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as i32)
+        })? as usize;
+        if count < pids.len() {
+            pids.truncate(count);
+            pids.retain(|&pid| pid > 0 && pid != sid && unsafe { libc::getsid(pid) } == sid);
+            return Ok(pids);
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+}
+
+// The session leader stays unreaped until job cleanup ends, reserving its SID.
+// Interactive zsh creates separate process groups for foreground/background jobs.
+fn stop_jobs(sid: libc::pid_t) -> io::Result<()> {
+    let mut signalled = HashSet::new();
+    loop {
+        let mut found = false;
+        for pid in session_jobs(sid)? {
+            if signalled.insert(pid) && unsafe { libc::getsid(pid) } == sid {
+                kill_if_present(pid)?;
+                found = true;
+            }
+        }
+        if !found {
+            return Ok(());
+        }
+    }
+}
+
+pub struct Session {
+    master: File,
+    child: Mutex<Option<Child>>,
+}
+
+impl Session {
+    pub fn open(cols: u16, rows: u16) -> io::Result<Self> {
+        let mut size = dimensions(cols, rows)?;
+        let (mut master, mut slave) = (-1, -1);
+        syscall(unsafe {
+            libc::openpty(&mut master, &mut slave, null_mut(), null_mut(), &mut size)
+        })?;
+        let master = unsafe { File::from_raw_fd(master) };
+        let slave = unsafe { File::from_raw_fd(slave) };
+        for fd in [&master, &slave] {
+            syscall(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
+        }
+        let flags = syscall(unsafe { libc::fcntl(master.as_raw_fd(), libc::F_GETFL) })?;
+        syscall(unsafe {
+            libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK)
+        })?;
+        let mut cmd = Command::new("/bin/zsh");
+        cmd.arg("-il")
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
+            .stdin(Stdio::from(slave.try_clone()?))
+            .stdout(Stdio::from(slave.try_clone()?))
+            .stderr(Stdio::from(slave));
+        if let Some(home) = std::env::var_os("HOME") {
+            cmd.current_dir(home);
+        }
+        if std::env::var_os("LANG").is_none() {
+            cmd.env("LANG", "en_US.UTF-8");
+        }
+        unsafe {
+            // Stdio has already been installed. Only fork-safe syscalls run here.
+            cmd.pre_exec(|| {
+                syscall(libc::setsid())?;
+                syscall(libc::ioctl(0, libc::TIOCSCTTY.into(), 0))?;
+                Ok(())
+            });
+        }
+        Ok(Self {
+            master,
+            child: Mutex::new(Some(cmd.spawn()?)),
+        })
+    }
+
+    fn finish(child: &mut Option<Child>) -> io::Result<()> {
+        if let Some(shell) = child.as_mut() {
+            let sid = shell.id() as libc::pid_t;
+            kill_if_present(sid)?;
+            let jobs = stop_jobs(sid);
+            shell.wait()?;
+            *child = None;
+            jobs?;
+        }
+        Ok(())
+    }
+
+    fn exited(&self) -> io::Result<bool> {
+        let mut guard = self.child.lock().unwrap();
+        let Some(shell) = guard.as_ref() else {
+            return Ok(true);
+        };
+        let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+        syscall(unsafe {
+            libc::waitid(
+                libc::P_PID,
+                shell.id(),
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        })?;
+        if info.si_pid == 0 {
+            return Ok(false);
+        }
+        Self::finish(&mut guard)?;
+        Ok(true)
+    }
+
+    fn ready(&self, event: i16, timeout: i32) -> io::Result<bool> {
+        let mut fd = libc::pollfd {
+            fd: self.master.as_raw_fd(),
+            events: event,
+            revents: 0,
+        };
+        loop {
+            match syscall(unsafe { libc::poll(&mut fd, 1, timeout) }) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => return result.map(|n| n > 0),
+            }
+        }
+    }
+
+    pub fn read(&self) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; 16 * 1024];
+        loop {
+            let exited = self.exited()?;
+            if self.ready(libc::POLLIN, if exited { 0 } else { 200 })? {
+                match (&self.master).read(&mut bytes) {
+                    Ok(n) => {
+                        bytes.truncate(n);
+                        return Ok(bytes);
+                    }
+                    Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(Vec::new()),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            if exited {
+                return Ok(Vec::new());
+            }
+        }
+    }
+
+    pub fn write(&self, mut data: &[u8]) -> io::Result<()> {
+        if data.len() > 64 * 1024 {
+            return Err(io::Error::other("Input chunk too large"));
+        }
+        while !data.is_empty() {
+            if self.exited()? {
+                return Err(io::Error::other("Session has exited"));
+            }
+            if !self.ready(libc::POLLOUT, 200)? {
+                continue;
+            }
+            match (&self.master).write(data) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => data = &data[n..],
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        let size = dimensions(cols, rows)?;
+        syscall(unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) })?;
+        Ok(())
+    }
+
+    pub fn close(&self) -> io::Result<()> {
+        Self::finish(&mut self.child.lock().unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn expect(shell: &Session, expected: &[u8]) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            if shell.ready(libc::POLLIN, 100).unwrap() {
+                let bytes = shell.read().unwrap();
+                assert!(!bytes.is_empty(), "Early EOF");
+                output.extend(bytes);
+                if output.windows(expected.len()).any(|w| w == expected) {
+                    return;
+                }
+                assert!(output.len() < 512 * 1024, "Expected output missing");
+            }
+        }
+        panic!(
+            "Timed out waiting for {:?}",
+            String::from_utf8_lossy(expected)
+        );
+    }
+
+    #[test]
+    fn zsh_interactive_lifecycle() {
+        let shell = Session::open(100, 30).unwrap();
+        struct Cleanup<'a>(&'a Session);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.close();
+            }
+        }
+        let _cleanup = Cleanup(&shell);
+        shell
+            .write("unset HISTFILE; printf '\\033[31m%s%s\\033[0m\\n' สวัสดี ครับ\r".as_bytes())
+            .unwrap();
+        expect(&shell, "\x1b[31mสวัสดีครับ\x1b[0m".as_bytes());
+        shell.resize(93, 27).unwrap();
+        shell.write(b"stty size\r").unwrap();
+        expect(&shell, b"27 93");
+        shell.write(b"printf 'SLEEP%s\\n' ING; sleep 60\r").unwrap();
+        expect(&shell, b"SLEEPING");
+        shell.write(b"\x03").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        shell.write(b"printf 'AFTER%s\\n' BREAK\r").unwrap();
+        expect(&shell, b"AFTERBREAK");
+        shell
+            .write(b"sleep 90 & while true; do printf 'BUSY%s\\n' OUTPUT; done\r")
+            .unwrap();
+        expect(&shell, b"BUSYOUTPUT");
+        let sid = shell.child.lock().unwrap().as_ref().unwrap().id() as i32;
+        assert!(!session_jobs(sid).unwrap().is_empty());
+        shell.close().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !session_jobs(sid).unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "Session jobs survived close");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
