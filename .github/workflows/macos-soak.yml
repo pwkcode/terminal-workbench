@@ -1,0 +1,34 @@
+name: macOS Terminal Workbench soak
+on:
+  push:
+    branches: [benchmark/macos-soak]
+    paths: [.github/workflows/macos-soak.yml, tools/bench-mac.py]
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download and verify the shipped macOS app
+        run: |
+          base='https://github.com/pwkcode/terminal-workbench/releases/download/macos-preview-ae349e9'
+          curl --fail --location --silent --show-error --retry 2 "$base/Terminal-Workbench-macOS-universal.zip" -o Terminal-Workbench-macOS-universal.zip
+          curl --fail --location --silent --show-error --retry 2 "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          ditto -x -k Terminal-Workbench-macOS-universal.zip "$RUNNER_TEMP/benchmark-app"
+          uname -m
+          sw_vers
+      - name: Measure native session processes
+        shell: bash
+        run: |
+          python3 -u tools/bench-mac.py "$RUNNER_TEMP/benchmark-app/Terminal Workbench.app/Contents/MacOS/terminal-workbench" | tee "$RUNNER_TEMP/workbench-soak.jsonl"
+          { echo '### Native session host benchmark'; echo 'Results exclude GUI, Chrome and real CLI tools. RSS may count shared pages more than once; CPU is percent of one core.'; echo '~~~json'; cat "$RUNNER_TEMP/workbench-soak.jsonl"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: terminal-workbench-soak
+          path: ${{ runner.temp }}/workbench-soak.jsonl
