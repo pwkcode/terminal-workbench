@@ -32,6 +32,8 @@ pub const EOF: u8 = 2;
 pub struct Info {
     pub id: Uuid,
     pub number: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -46,14 +48,23 @@ struct Launch {
     number: u32,
     cols: u16,
     rows: u16,
+    #[serde(default)]
+    cwd: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum Operation {
-    Read { cursor: Option<u64> },
+    Read {
+        cursor: Option<u64>,
+    },
     Write(String),
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Close,
+    #[cfg(target_os = "macos")]
+    CurrentDir,
 }
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -132,7 +143,7 @@ pub fn list(root: &Path) -> io::Result<Vec<Endpoint>> {
     Ok(found)
 }
 
-pub fn spawn(root: &Path, cols: u16, rows: u16) -> io::Result<Endpoint> {
+pub fn spawn(root: &Path, cols: u16, rows: u16, cwd: Option<PathBuf>) -> io::Result<Endpoint> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -178,6 +189,7 @@ pub fn spawn(root: &Path, cols: u16, rows: u16) -> io::Result<Endpoint> {
                 number,
                 cols,
                 rows,
+                cwd,
             },
         )?;
         let mut line = String::new();
@@ -377,6 +389,14 @@ async fn handle(
             .await?
         }
         Operation::Close => host.close().await.map(|_| Vec::new()),
+        #[cfg(target_os = "macos")]
+        Operation::CurrentDir => {
+            let cwd = host
+                .pty
+                .current_dir()
+                .and_then(|dir| dir.into_os_string().into_string().ok());
+            serde_json::to_vec(&cwd).map_err(io::Error::from)
+        }
     };
     let (status, bytes) = match result {
         Ok(b) => (0, b),
@@ -402,6 +422,7 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
         info: Info {
             id,
             number: launch.number,
+            start_dir: launch.cwd.clone(),
         },
         token: Uuid::new_v4(),
     };
@@ -429,7 +450,11 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
     };
     let alive = record(&launch.root, id, "alive");
     let manifest = record(&launch.root, id, "json");
-    let session = Arc::new(Session::open(launch.cols, launch.rows)?);
+    #[cfg(target_os = "macos")]
+    let shell = Session::open(launch.cols, launch.rows, launch.cwd.as_deref())?;
+    #[cfg(windows)]
+    let shell = Session::open(launch.cols, launch.rows)?;
+    let session = Arc::new(shell);
     let lock = File::create_new(&alive)?;
     lock.lock()?;
     let result = async {
@@ -518,7 +543,7 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
 }
 
 pub fn run_host() -> io::Result<()> {
-    let launch: Launch = serde_json::from_reader(io::stdin().take(8192))?;
+    let launch: Launch = serde_json::from_reader(io::stdin().take(64 * 1024))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -527,6 +552,15 @@ pub fn run_host() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn original_session_record_remains_readable() {
+        let id = Uuid::new_v4();
+        let old = serde_json::json!({"id": id, "number": 1});
+        let info: Info = serde_json::from_value(old).unwrap();
+        assert_eq!(info.id, id);
+        assert!(info.start_dir.is_none());
+    }
+
     #[test]
     fn replay_after_eviction_then_continue_from_saved_cursor() {
         let mut output = Output {
@@ -568,6 +602,7 @@ mod tests {
                 number: 1,
                 cols: 100,
                 rows: 25,
+                cwd: None,
             },
             io::sink(),
         ));

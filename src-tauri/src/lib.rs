@@ -63,12 +63,46 @@ mod desktop {
         }
         Ok(info)
     }
+    fn checked_start_dir(cwd: Option<String>) -> io::Result<Option<PathBuf>> {
+        let Some(cwd) = cwd else { return Ok(None) };
+        if cfg!(windows) {
+            return Err(io::Error::other(
+                "Project directories are currently supported on macOS only",
+            ));
+        }
+        if cwd.len() > 4096 || cwd.contains('\0') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid folder path",
+            ));
+        }
+        let path = PathBuf::from(cwd);
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Choose an absolute folder path",
+            ));
+        }
+        if !path.metadata()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The selected path is not a folder",
+            ));
+        }
+        Ok(Some(path))
+    }
     #[tauri::command]
-    async fn open_session(app: AppHandle, cols: u16, rows: u16) -> Result<Info, String> {
+    async fn open_session(
+        app: AppHandle,
+        cols: u16,
+        rows: u16,
+        cwd: Option<String>,
+    ) -> Result<Info, String> {
         let root = root(&app)?;
         let entry = worker(move || {
+            let cwd = checked_start_dir(cwd)?;
             keeper::prepare(&root)?;
-            keeper::spawn(&root, cols, rows)
+            keeper::spawn(&root, cols, rows, cwd)
         })
         .await?;
         let info = entry.info.clone();
@@ -77,6 +111,32 @@ mod desktop {
             .unwrap()
             .insert(info.id, entry);
         Ok(info)
+    }
+    #[tauri::command]
+    async fn session_cwd(app: AppHandle, id: Uuid) -> Result<Option<PathBuf>, String> {
+        let endpoint = app
+            .state::<Sessions>()
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or("Session has closed")?;
+        #[cfg(target_os = "macos")]
+        {
+            // Old keepers do not understand CurrentDir. Preserve their session
+            // and fall back without writing input to the running shell.
+            if let Ok(Ok(bytes)) = tokio::time::timeout(
+                std::time::Duration::from_millis(750),
+                keeper::call(&endpoint, Operation::CurrentDir),
+            )
+            .await
+            {
+                if let Ok(Some(dir)) = serde_json::from_slice::<Option<PathBuf>>(&bytes) {
+                    return Ok(Some(dir));
+                }
+            }
+        }
+        Ok(endpoint.info.start_dir)
     }
     #[tauri::command]
     async fn read_session(
@@ -138,6 +198,7 @@ mod desktop {
                 shell_name,
                 begin_workspace,
                 open_session,
+                session_cwd,
                 read_session,
                 write_session,
                 resize_session,

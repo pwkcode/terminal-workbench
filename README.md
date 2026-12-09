@@ -30,6 +30,60 @@ to a Mac, expand it there, and open **Terminal Workbench.app**. The ZIP preserve
 the executable permission. This local test build is ad-hoc signed and has no
 Apple notarization.
 
+The checked-in ZIP is an older package. To try the Finder and Mac CLI changes,
+build or update from the source branch instead of reusing the ZIP.
+
+### Update a Mac install from Git
+
+After checking out a branch containing the updater, run this in the repo:
+
+```sh
+npm run update:mac
+```
+
+This fetches and fast-forwards the **current tracking branch**, builds the app
+natively, and installs **Terminal Workbench.app** in `~/Applications`. It refuses
+a dirty, detached, ahead or divergent checkout; it does not discard your work.
+If the build fails it leaves the currently installed app alone. Quit and reopen
+the app after installing; the updater does not stop your terminal sessions.
+Install Node.js 22.12+, Rust and the Xcode Command Line Tools first. This is
+local build-and-install, not an in-app signed auto-updater.
+
+### Mac terminal controls
+
+- Drag files or folders from Finder over the terminal. The active pane is
+  highlighted; dropping inserts quoted paths at the cursor without pressing Return
+  or changing directories. Drop multiple items to insert separate shell arguments.
+- The Mac CLI palette is the macOS default. Use the theme button to switch to VS
+  Code colors; the app remembers your choice. Claude CLI still renders its own
+  interface and colors over the terminal.
+- Use Cmd+F to find terminal output (Enter/Shift+Enter to move, Escape to close),
+  Cmd+T for a new session, and Cmd+K to clear the terminal's scrollback view.
+  Ctrl+C remains a shell interrupt. The sidebar magnifier searches archived
+  session names, not terminal output.
+- Use **Folder** (Cmd+Shift+O) to start a terminal in an existing absolute
+  folder. Enter the raw path, or drop the folder onto the dialog, then click Open.
+- Use **Split** (Cmd+D) to open a second independent terminal. It starts at the
+  original zsh process’s current directory when the keeper can read it; an
+  older keeper falls back to the saved starting folder if available, otherwise
+  HOME. Click either pane to focus it. **Unsplit** keeps both sessions running.
+  The split is restored when both sessions are still alive after reopening.
+- Run `npm test` on Node 22.12+ for the path formatting tests. On macOS also test
+  real Finder drops on Retina, standard clipboard behavior, and Claude CLI.
+  See [the parity backlog](https://github.com/pwkcode/terminal-workbench/issues/2)
+  for physical-device acceptance, profiles and links. The mocked desktop smoke
+  test is `python tests/desktop-ui-smoke.py` with Playwright Chromium and Vite
+  listening on port 1420; set `WORKBENCH_URL` or `CHROMIUM_BIN` if needed.
+
+### New lines in Claude Code
+
+In Workbench on macOS, **Ctrl+Enter** and **Shift+Enter** both send the
+Shift+Enter multiline key; plain **Enter** is unchanged. No Claude keybinding or
+terminal-setup changes are required. This is a Workbench default and does not
+modify your shell or Claude configuration. In programs that do not recognize
+extended keys, handling may differ; in Claude Code, **Ctrl+J** also inserts a
+newline. [Claude Code multiline shortcuts](https://code.claude.com/docs/en/interactive-mode#multiline-input)
+
 ### Build from source
 
 Install Node.js, Rust and the Xcode Command Line Tools. From the project

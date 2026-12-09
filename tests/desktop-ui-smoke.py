@@ -1,0 +1,134 @@
+"""Exercise the desktop UI with mock Tauri IPC; requires Python Playwright and a running Vite server."""
+import os
+from playwright.sync_api import sync_playwright, expect
+
+MOCK = r"""(() => {
+  const callbacks = new Map(), listeners = new Map();
+  const live = new Map(JSON.parse(sessionStorage.getItem("mock-live") ?? "[]"));
+  const remember = () => sessionStorage.setItem("mock-live", JSON.stringify([...live]));
+  let seq = 0, sessions = Math.max(0, ...[...live.values()].map(info => info.number));
+  window.writes = []; window.starts = []; window.closedSessions = [];
+  window.drag = (event, x, y, paths) => callbacks.get(listeners.get("tauri://drag-" + event))(
+    {event, payload: {position: {x, y}, paths}}
+  );
+  window.isTauri = true;
+  window.__TAURI_INTERNALS__ = {
+    metadata: {currentWindow: {label: "main"}, currentWebview: {label: "main"}},
+    transformCallback(fn) { callbacks.set(++seq, fn); return seq; },
+    async invoke(cmd, a = {}) {
+      if (cmd === "plugin:event|listen") { listeners.set(a.event, a.handler); return seq; }
+      if (cmd === "shell_name") return "zsh";
+      if (cmd === "begin_workspace") return [...live.values()];
+      if (cmd === "session_cwd") return "/tmp/งาน โปรเจกต์/sub";
+      if (cmd === "open_session") {
+        window.starts.push(a);
+        if (a.cwd === "/tmp/missing") throw new Error("Project folder does not exist");
+        const info = {number: ++sessions, id: "session-" + sessions};
+        live.set(info.id, info); remember();
+        return info;
+      }
+      if (cmd === "read_session") {
+        if (a.cursor !== 0 && a.cursor !== null) return new Promise(() => {});
+        const out = new TextEncoder().encode("\u001b[38;2;176;187;255mClaude CLI\u001b[0m  ทดสอบงาน\r\nzsh % ");
+        const buf = new ArrayBuffer(out.length + 13), data = new DataView(buf);
+        if (a.cursor === null) data.setUint8(0, 1);
+        data.setUint16(1, 80, true); data.setUint16(3, 24, true);
+        data.setBigUint64(5, BigInt(out.length), true);
+        new Uint8Array(buf, 13).set(out);
+        return buf;
+      }
+      if (cmd === "write_session") { window.writes.push(a); return; }
+      if (cmd === "close_session") { live.delete(a.id); remember(); window.closedSessions.push(a.id); return; }
+      if (cmd === "resize_session") return;
+      throw new Error(cmd);
+    }
+  };
+})()"""
+
+with sync_playwright() as playwright:
+    executable = os.environ.get("CHROMIUM_BIN")
+    browser = playwright.chromium.launch(executable_path=executable, args=["--no-sandbox"])
+    page = browser.new_page(viewport={"width": 920, "height": 620}, device_scale_factor=2)
+    page.add_init_script(MOCK)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(os.environ.get("WORKBENCH_URL", "http://localhost:1420"))
+    expect(page.locator(".mode")).to_have_text("Local session")
+    expect(page.locator("#terminal-theme")).to_have_text("Mac CLI")
+    page.wait_for_function("() => { try { drag('leave',0,0,[]); return true; } catch { return false; } }")
+    page.keyboard.press("Meta+Shift+o")
+    path = page.locator("#project-path")
+    expect(path).to_be_focused()
+    path.fill("relative")
+    path.press("Enter")
+    expect(page.locator("#project-error")).to_contain_text("absolute")
+    assert page.evaluate("starts.length") == 1
+    path.fill("/tmp/missing")
+    path.press("Enter")
+    expect(page.locator("#project-error")).to_contain_text("does not exist")
+    dialog = page.locator("#project-dialog").bounding_box()
+    page.evaluate("([x,y])=>drag('drop', x, y, ['/tmp/งาน โปรเจกต์'])", [dialog["x"]+10, dialog["y"]+10])
+    expect(path).to_have_value("/tmp/งาน โปรเจกต์")
+    assert page.evaluate("writes.length") == 0
+    path.press("Enter")
+    expect(page.locator(".profile")).to_have_text("zsh 2")
+    assert page.evaluate("starts[2].cwd") == "/tmp/งาน โปรเจกต์"
+    page.keyboard.press("Meta+d")
+    expect(page.locator(".profile")).to_have_text("zsh 3")
+    assert page.evaluate("starts[3].cwd") == "/tmp/งาน โปรเจกต์/sub"
+    visible = page.locator(".terminal-pane:not([inert])")
+    expect(visible).to_have_count(2)
+    left_pane = page.locator(".left-pane")
+    right_pane = page.locator(".right-pane")
+    left, right = left_pane.bounding_box(), right_pane.bounding_box()
+    assert left["x"] < right["x"] and left["x"] + left["width"] <= right["x"] + 1
+    page.evaluate("drag('drop', 25, 130, ['/tmp/sidebar'])")
+    assert page.evaluate("writes.length") == 0
+    page.evaluate("([x,y])=>drag('enter',x,y,['/tmp/path'])", [left["x"]+15, 130])
+    expect(left_pane).to_have_class("terminal-pane left-pane finder-drop-target")
+    page.evaluate("([x,y])=>drag('drop',x,y,['/tmp/งาน 1', \"/tmp/it's here\"])", [left["x"]+15, 130])
+    page.wait_for_function("writes.length === 1")
+    assert page.evaluate("writes[0]") == {"id": "session-2", "data": r"'/tmp/งาน 1' '/tmp/it'\''s here'"}
+    expect(page.locator(".profile")).to_have_text("zsh 2")
+    page.keyboard.press("Control+c")
+    page.wait_for_function("writes.length === 2")
+    assert page.evaluate("writes[1]") == {"id": "session-2", "data": "\x03"}
+    page.locator(".right-pane .xterm").click(position={"x": 20, "y": 20})
+    expect(page.locator(".profile")).to_have_text("zsh 3")
+    page.keyboard.press("Meta+f")
+    query = page.locator("#terminal-query")
+    expect(query).to_be_focused()
+    query.fill("not found")
+    expect(page.locator("#terminal-find-status")).to_have_text("No matches")
+    query.fill("Claude CLI")
+    expect(page.locator(".right-pane .xterm-selection > div").first).to_be_attached()
+    query.press("Escape")
+    for chord, expected in [
+        ("Control+Enter", "\x1b[13;2u"),
+        ("Shift+Enter", "\x1b[13;2u"),
+        ("Control+j", "\n"),
+        ("Enter", "\r"),
+    ]:
+        before = page.evaluate("writes.length")
+        page.keyboard.press(chord)
+        page.wait_for_function("count => writes.length > count", arg=before)
+        assert page.evaluate("index => writes.slice(index)", before) == [{"id": "session-3", "data": expected}]
+    page.reload()
+    expect(page.locator(".profile")).to_have_text("zsh 3")
+    expect(page.locator(".mode")).to_have_text("Local session")
+    expect(visible).to_have_count(2)
+    page.keyboard.press("Meta+d")
+    expect(visible).to_have_count(1)
+    assert page.evaluate("closedSessions.length") == 0
+    expect(page.locator(".session-row")).to_have_count(3)
+    page.keyboard.press("Meta+t")
+    expect(page.locator(".profile")).to_have_text("zsh 4")
+    page.locator(".session-row.active .close-session").click()
+    expect(page.locator(".profile")).to_have_text("zsh 3")
+    assert page.evaluate("closedSessions") == ["session-4"]
+    page.locator("#terminal-theme").click()
+    expect(page.locator("#terminal-theme")).to_have_text("VS Code")
+    page.reload()
+    expect(page.locator("#terminal-theme")).to_have_text("VS Code")
+    assert not errors, errors
+    print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, and palette persistence")
