@@ -90,12 +90,12 @@ jobs:
           ditto "$bundle" "$app"
           binary="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = com.pwkcode.terminalworkbench
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+          lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" release-files/Terminal-Workbench-macOS-universal.zip
           ditto -x -k release-files/Terminal-Workbench-macOS-universal.zip "$RUNNER_TEMP/preview-verify"
           extracted="$RUNNER_TEMP/preview-verify/Terminal Workbench.app"
-          lipo -verify_arch arm64 x86_64 "$extracted/Contents/MacOS/$binary"
+          lipo "$extracted/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$extracted"
           (cd release-files && shasum -a 256 Terminal-Workbench-macOS-universal.zip > SHA256SUMS.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
