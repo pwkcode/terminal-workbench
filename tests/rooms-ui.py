@@ -14,6 +14,11 @@ bootstrap = r"""(() => {
    {id:"00000000-0000-4000-a000-000000000002", number:2, start_dir:"/tmp/project"}
  ];
  const list = () => state(liveKey, original);
+ const skipped = "00000000-0000-4000-a000-000000000003";
+ window.enableDamagedRoom = () => {
+   localStorage.setItem("mock-damaged", "1");
+   set(liveKey, [{id: skipped, number: 3, start_dir:"/tmp/project"}]);
+ };
  window.calls = [];
  window.stopAll = () => set(liveKey, []);
  window.isTauri = true;
@@ -24,7 +29,11 @@ bootstrap = r"""(() => {
      window.calls.push({cmd,args});
      switch (cmd) {
        case "begin_workspace": return list();
-       case "list_rooms": return state(diskKey, []);
+       case "list_rooms": return {
+         rooms: state(diskKey, []),
+         skipped_ids: localStorage.getItem("mock-damaged") ? [skipped] : [],
+         unreadable_count: localStorage.getItem("mock-damaged") ? 1 : 0,
+       };
        case "save_room": {
          const data=state(diskKey,[]);
          set(diskKey, [...data.filter(r=>r.id!==args.room.id), structuredClone(args.room)].sort((a,b)=>a.number-b.number));
@@ -76,7 +85,10 @@ with sync_playwright() as p:
     # Simulate relaunch with new WebView state and no keepers left, keeping only disk records.
     page.evaluate("""() => { const disk=localStorage.getItem("mock-rooms");
             localStorage.clear(); localStorage.setItem("mock-rooms", disk); stopAll(); }""")
+    page.evaluate("enableDamagedRoom()")
     page.reload()
+    expect(page.locator("#room-storage-warning")).to_contain_text("1 saved room file(s) could not be read")
+    assert page.evaluate("calls.filter(x=>x.cmd==='save_room').length") == 0
     expect(first).to_be_visible()
     expect(page.locator(".profile")).to_have_text("งานหลัก")
     expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()

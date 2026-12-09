@@ -103,3 +103,5 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 #claude-help { color: #bbb; }
 .room-error { color: #ff9d91; }
 .room-error:empty { display: none; }
+
+#room-storage-warning { margin: 0; padding: 6px 10px; color: #ffd291; overflow-wrap: anywhere; }

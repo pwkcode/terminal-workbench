@@ -31,7 +31,7 @@ mod desktop {
         Ok(root(app)?.with_file_name(if cfg!(debug_assertions) { "rooms-dev-v1" } else { "rooms-v1" }))
     }
     #[tauri::command]
-    async fn list_rooms(app: AppHandle) -> Result<Vec<Room>, String> {
+    async fn list_rooms(app: AppHandle) -> Result<rooms::RoomScan, String> {
         let dir = room_root(&app)?;
         worker(move || rooms::load(&dir)).await
     }

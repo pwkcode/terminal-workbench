@@ -850,10 +850,12 @@ async function enableFinderDrop() {
   });
 }
 
+interface RoomScan { rooms: Room[]; skipped_ids: string[]; unreadable_count: number }
+
 async function startDesktop() {
   try {
-    const [name, found, stored] = await Promise.all([
-      invoke<string>("shell_name"), invoke<SessionInfo[]>("begin_workspace").catch(() => null), invoke<Room[]>("list_rooms"),
+    const [name, found, scan] = await Promise.all([
+      invoke<string>("shell_name"), invoke<SessionInfo[]>("begin_workspace").catch(() => null), invoke<RoomScan>("list_rooms"),
     ]);
     keeperScanFailed = found === null;
     const sessions = found ?? [];
@@ -888,7 +890,17 @@ async function startDesktop() {
       });
     }
     const selected = localStorage.getItem(activeKey);
-    const seen = new Set(stored.flatMap(room => [room.id, room.host_id]));
+    const stored = scan.rooms;
+    const seen = new Set([...scan.skipped_ids, ...stored.flatMap(room => [room.id, room.host_id])]);
+    const warning = document.querySelector<HTMLElement>("#room-storage-warning")!;
+    let importErrors = 0;
+    const showStorageWarning = () => {
+      const messages: string[] = [];
+      if (scan.unreadable_count) messages.push(`${scan.unreadable_count} saved room file(s) could not be read and were left unchanged.`);
+      if (importErrors) messages.push(`${importErrors} running session(s) could not be added to the room list.`);
+      warning.textContent = messages.join(" ");
+      warning.hidden = messages.length === 0;
+    };
     highestRoom = stored.reduce((max, room) => Math.max(max, room.number), 0);
     for (const room of stored) {
       if (!room.deleted) mountRoom(room, sessions.find(info => info.id === room.host_id));
@@ -900,16 +912,19 @@ async function startDesktop() {
         room.name = savedName(info.id) ?? room.name;
         room.archived = isArchived(info.id);
       }
-      await invoke("save_room", { room });
-      mountRoom(room, info);
+      try {
+        await invoke("save_room", { room });
+        mountRoom(room, info);
+      } catch { importErrors++; }
     }
+    showStorageWarning();
     setupSessionSearch(shell, () => views.flatMap(view =>
       view.room ? [{ room: view.room, running: Boolean(view.id) }] : []), activateRoom);
     add.disabled = false;
     add.onclick = openEmpty.onclick = () => { if (!splitting) void openSession(); };
     const visible = views.filter(view => !view.row.hidden);
     if (visible.length) select(visible.find(view => view.room?.id === selected || view.id === selected) ?? visible[0]);
-    else if (keeperScanFailed || stored.length || views.length) selectNeighbor(0);
+    else if (keeperScanFailed || scan.unreadable_count || importErrors || stored.length || views.length) selectNeighbor(0);
     else await openSession();
   } catch (error) {
     status.textContent = `Could not initialize terminal: ${error}`;
