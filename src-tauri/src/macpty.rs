@@ -279,8 +279,9 @@ mod tests {
             }
         }
         panic!(
-            "Timed out waiting for {:?}",
-            String::from_utf8_lossy(expected)
+            "Timed out waiting for {:?}; received {:?}",
+            String::from_utf8_lossy(expected),
+            String::from_utf8_lossy(&output[output.len().saturating_sub(2048)..])
         );
     }
 
@@ -329,10 +330,16 @@ mod tests {
         shell.resize(93, 27).unwrap();
         shell.write(b"stty size\r").unwrap();
         expect(&shell, b"27 93");
-        shell.write(b"printf 'SLEEP%s\\n' ING; sleep 60\r").unwrap();
+        // Wait for the foreground child, not a marker printed by zsh before
+        // the child exists. Wait for zsh's prompt before entering the next command.
+        shell.write(b"PROMPT='TWB-R''EADY> '\r").unwrap();
+        expect(&shell, b"TWB-READY> ");
+        shell
+            .write(b"/bin/sh -c 'printf \"SLEEP%s\\n\" ING; exec /bin/sleep 60'\r")
+            .unwrap();
         expect(&shell, b"SLEEPING");
         shell.write(b"\x03").unwrap();
-        std::thread::sleep(Duration::from_millis(150));
+        expect(&shell, b"TWB-READY> ");
         shell.write(b"printf 'AFTER%s\\n' BREAK\r").unwrap();
         expect(&shell, b"AFTERBREAK");
         shell

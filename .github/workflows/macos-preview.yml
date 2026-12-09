@@ -29,7 +29,7 @@ jobs:
           rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
           echo RUSTUP_TOOLCHAIN=stable >> "$GITHUB_ENV"
           rustc --version
-      - name: Test JavaScript and real macOS zsh PTY
+      - name: Test JavaScript and live foreground zsh PTY
         run: |
           npm ci
           TEST_POSIX_SHELL=/bin/zsh npm test
