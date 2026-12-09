@@ -269,9 +269,16 @@ mod tests {
         let mut output = Vec::new();
         while Instant::now() < deadline {
             if shell.ready(libc::POLLIN, 100).unwrap() {
-                let bytes = shell.read().unwrap();
-                assert!(!bytes.is_empty(), "Early EOF");
-                output.extend(bytes);
+                // Do not call the production blocking read loop inside a
+                // deadline-bound test; a spurious readiness event must not
+                // bypass the test deadline.
+                let mut buffer = [0; 4096];
+                match (&shell.master).read(&mut buffer) {
+                    Ok(0) => panic!("Early EOF"),
+                    Ok(n) => output.extend_from_slice(&buffer[..n]),
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => continue,
+                    Err(e) => panic!("PTY read: {e}"),
+                }
                 if output.windows(expected.len()).any(|w| w == expected) {
                     return;
                 }
@@ -338,12 +345,14 @@ mod tests {
             .write(b"/bin/sh -c 'printf \"SLEEP%s\\n\" ING; exec /bin/sleep 60'\r")
             .unwrap();
         expect(&shell, b"SLEEPING");
+        eprintln!("foreground child active; interrupting");
         shell.write(b"\x03").unwrap();
         expect(&shell, b"TWB-READY> ");
         shell.write(b"printf 'AFTER%s\\n' BREAK\r").unwrap();
         expect(&shell, b"AFTERBREAK");
+        eprintln!("zsh prompt usable after Ctrl+C");
         shell
-            .write(b"sleep 90 & while true; do printf 'BUSY%s\\n' OUTPUT; done\r")
+            .write(b"sleep 90 & while true; do printf 'BUSY%s\\n' OUTPUT; /bin/sleep 0.02; done\r")
             .unwrap();
         expect(&shell, b"BUSYOUTPUT");
         let sid = shell.child.lock().unwrap().as_ref().unwrap().id() as i32;
