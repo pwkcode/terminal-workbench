@@ -216,3 +216,20 @@ with Cmd+Q during the sleep. Reopen the app and run
 match and the terminal should show `finished`. The equivalent native shell
 and reconnect tests can also be run with `cargo test --manifest-path
 src-tauri/Cargo.toml --lib` on macOS.
+
+### Saved rooms and Claude Code (macOS)
+
+Closing or losing a shell does not remove the room. Stop Shell ends the process
+but keeps the room; Delete Room is separate and does not delete Claude history.
+Search Active or Archived to select saved rooms, including stopped rooms. Use
+Reopen Shell to start a fresh shell without replaying any old commands.
+
+To continue a local Claude Code chat: open the room’s ⋮ menu, choose **Link
+Claude Chat…**, and enter its conversation UUID and original project folder.
+When the room is stopped, **Resume Conversation** invokes the installed Claude
+CLI with that exact session ID. Claude must still have the original local
+history and be available on the login shell’s PATH. Workbench does not copy the
+chat, access CLI credentials, or choose the most recent conversation for you.
+An upgrade imports existing discoverable rooms; a pre-upgrade room that already
+lost its only record cannot be reconstructed from Workbench. If the CLI still
+has that chat, open Claude’s resume picker in the original project.

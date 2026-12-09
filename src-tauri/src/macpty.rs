@@ -70,13 +70,25 @@ fn stop_jobs(sid: libc::pid_t) -> io::Result<()> {
     }
 }
 
+const CLAUDE_RESUME: &str = r#"if command -v claude >/dev/null; then
+  command claude --resume "$1" || print -u2 'Could not resume this Claude conversation.'
+else
+  print -u2 'Claude Code was not found on PATH.'
+fi
+exec /bin/zsh -il"#;
+
 pub struct Session {
     master: File,
     child: Mutex<Option<Child>>,
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn open(cols: u16, rows: u16, cwd: Option<&Path>) -> io::Result<Self> {
+        Self::open_with_claude(cols, rows, cwd, None)
+    }
+
+    pub fn open_with_claude(cols: u16, rows: u16, cwd: Option<&Path>, claude_id: Option<uuid::Uuid>) -> io::Result<Self> {
         let mut size = dimensions(cols, rows)?;
         let (mut master, mut slave) = (-1, -1);
         syscall(unsafe {
@@ -92,8 +104,13 @@ impl Session {
             libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK)
         })?;
         let mut cmd = Command::new("/bin/zsh");
-        cmd.arg("-il")
-            .env("TERM", "xterm-256color")
+        cmd.arg("-il");
+        if let Some(id) = claude_id {
+            // Fixed program/flags, with parsed UUID passed as an argument.
+            // Keep an ordinary shell on screen if Claude exits or cannot resume.
+            cmd.args(["-c", CLAUDE_RESUME, "workbench-claude"]).arg(id.to_string());
+        }
+        cmd.env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
@@ -261,6 +278,28 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resume_passes_only_the_bound_uuid_to_the_local_cli() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("twb-claude-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join("claude");
+        std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 19\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Isolated PATH and no real Claude binary, account, network or startup RC.
+        let script = CLAUDE_RESUME.split("exec /bin/zsh").next().unwrap();
+        for id in [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()] {
+            let result = std::process::Command::new("/bin/zsh")
+                .args(["-f", "-c", script, "workbench-claude"])
+                .arg(id.to_string()).env("PATH", &dir).current_dir(&dir)
+                .output().unwrap();
+            assert!(result.status.success());
+            assert_eq!(String::from_utf8(result.stdout).unwrap(), format!("--resume\n{id}\n"));
+            assert!(String::from_utf8(result.stderr).unwrap().contains("Could not resume"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::*;
     use std::time::{Duration, Instant};
 

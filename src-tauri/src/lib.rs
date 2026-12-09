@@ -2,12 +2,15 @@
 mod conpty;
 #[cfg(any(windows, target_os = "macos"))]
 mod keeper;
+#[cfg(any(windows, target_os = "macos", test))]
+mod rooms;
 #[cfg(target_os = "macos")]
 mod macpty;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod desktop {
     use super::keeper::{self, Endpoint, Info, Operation};
+    use super::rooms::{self, Room};
     use std::{collections::HashMap, io, path::PathBuf, sync::Mutex};
     use tauri::{AppHandle, Manager};
     use uuid::Uuid;
@@ -23,6 +26,19 @@ mod desktop {
             } else {
                 "sessions-v1"
             }))
+    }
+    fn room_root(app: &AppHandle) -> Result<PathBuf, String> {
+        Ok(root(app)?.with_file_name(if cfg!(debug_assertions) { "rooms-dev-v1" } else { "rooms-v1" }))
+    }
+    #[tauri::command]
+    async fn list_rooms(app: AppHandle) -> Result<Vec<Room>, String> {
+        let dir = room_root(&app)?;
+        worker(move || rooms::load(&dir)).await
+    }
+    #[tauri::command]
+    async fn save_room(app: AppHandle, room: Room) -> Result<(), String> {
+        let dir = room_root(&app)?;
+        worker(move || rooms::save(&dir, &room)).await
     }
     async fn worker<T: Send + 'static>(
         work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -101,8 +117,11 @@ mod desktop {
         let root = root(&app)?;
         let entry = worker(move || {
             let cwd = checked_start_dir(cwd)?;
+            if claude_id.is_some() && (cwd.is_none() || !cfg!(target_os = "macos")) {
+                return Err(io::Error::other("Claude resume requires a macOS project folder"));
+            }
             keeper::prepare(&root)?;
-            keeper::spawn(&root, cols, rows, cwd)
+            keeper::spawn(&root, cols, rows, cwd, claude_id)
         })
         .await?;
         let info = entry.info.clone();
@@ -196,6 +215,8 @@ mod desktop {
             .manage(Sessions::default())
             .invoke_handler(tauri::generate_handler![
                 shell_name,
+                list_rooms,
+                save_room,
                 begin_workspace,
                 open_session,
                 session_cwd,

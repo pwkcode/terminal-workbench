@@ -7,7 +7,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-import { type SessionInfo, savedName, isArchived, setArchived, forgetSession, renameSession, setupSessionSearch } from "./session-library";
+import { type Room, type SessionInfo, savedName, isArchived, renameSession, setupSessionSearch } from "./session-library";
 
 
 const host = document.querySelector<HTMLElement>("#terminal")!;
@@ -44,12 +44,22 @@ interface SessionView {
   message: string;
   id?: string;
   replaying?: boolean;
-  info?: SessionInfo;
+  room?: Room;
+  stopped: HTMLElement;
+  resume: HTMLButtonElement;
+  reopen: HTMLButtonElement;
+  badge: HTMLElement;
+  saving?: boolean;
+  inputListener?: { dispose(): void };
+  resizeListener?: { dispose(): void };
 }
 const sessionMenu = document.querySelector<HTMLElement>("#session-menu")!;
 const renameItem = document.querySelector<HTMLButtonElement>("#rename-session")!;
 const archiveItem = document.querySelector<HTMLButtonElement>("#archive-session")!;
 const closeItem = document.querySelector<HTMLButtonElement>("#close-session")!;
+const linkItem = document.querySelector<HTMLButtonElement>("#link-claude")!;
+const deleteItem = document.querySelector<HTMLButtonElement>("#delete-room")!;
+const allMenuItems = [renameItem, archiveItem, linkItem, closeItem, deleteItem];
 let menuView: SessionView | undefined;
 
 function dismissSessionMenu(restoreFocus = false) {
@@ -65,7 +75,11 @@ function showSessionMenu(view: SessionView, last = false) {
   if (view.actions.disabled || view.row.hidden) return;
   dismissSessionMenu();
   menuView = view;
-  renameItem.hidden = archiveItem.hidden = !view.id;
+  if (!view.room || view.saving) { dismissSessionMenu(); return; }
+  renameItem.hidden = archiveItem.hidden = false;
+  linkItem.hidden = shell !== "zsh";
+  closeItem.hidden = !view.id;
+  deleteItem.hidden = Boolean(view.id) || keeperScanFailed;
   sessionMenu.setAttribute("aria-label", `Actions for ${view.label}`);
   view.actions.setAttribute("aria-expanded", "true");
   sessionMenu.hidden = false;
@@ -75,11 +89,12 @@ function showSessionMenu(view: SessionView, last = false) {
   sessionMenu.style.left = `${Math.max(edge, Math.min(anchor.right - width, innerWidth - width - edge))}px`;
   const below = anchor.bottom + 4;
   sessionMenu.style.top = `${below + height <= innerHeight - edge ? below : Math.max(edge, anchor.top - height - 4)}px`;
-  (last || !view.id ? closeItem : renameItem).focus({ preventScroll: true });
+  const visibleItems = allMenuItems.filter(item => !item.hidden);
+  (last ? visibleItems[visibleItems.length - 1] : renameItem).focus({ preventScroll: true });
 }
 
 sessionMenu.addEventListener("keydown", event => {
-  const items = [renameItem, archiveItem, closeItem].filter(item => !item.hidden);
+  const items = allMenuItems.filter(item => !item.hidden);
   const index = items.findIndex(item => item === document.activeElement);
   switch (event.key) {
     case "Escape": dismissSessionMenu(true); break;
@@ -107,27 +122,129 @@ window.addEventListener("resize", dismissOnLayoutChange);
 renameItem.onclick = () => {
   const view = menuView;
   dismissSessionMenu(true);
-  if (view?.id) renameSession(view.id, view.label, name => updateLabel(view, name));
+  if (view?.room) renameSession(view.room.id, view.label, async name => {
+    await saveRoom(view, { name });
+    updateLabel(view, name);
+  });
 };
-archiveItem.onclick = () => {
+archiveItem.onclick = async () => {
   const view = menuView;
   dismissSessionMenu();
-  if (!view?.id) return;
-  setArchived(view.id, true);
-  hideView(view);
-  if (document.activeElement === document.body) active?.terminal.focus();
+  if (!view?.room) return;
+  try {
+    await saveRoom(view, { archived: true });
+    hideView(view);
+    if (document.activeElement === document.body) active?.terminal.focus();
+  } catch (error) { setStatus(view, `Archive failed: ${error}`); }
 };
 closeItem.onclick = () => {
   const view = menuView;
-  dismissSessionMenu();
-  if (view) {
-    view.select.focus();
-    void closeView(view);
+  dismissSessionMenu(true);
+  if (view) void endSession(view);
+};
+
+const claudeDialog = document.querySelector<HTMLDialogElement>("#claude-dialog")!;
+const claudeForm = document.querySelector<HTMLFormElement>("#claude-form")!;
+const claudeId = document.querySelector<HTMLInputElement>("#claude-id")!;
+const claudeFolder = document.querySelector<HTMLInputElement>("#claude-folder")!;
+const claudeError = document.querySelector<HTMLElement>("#claude-error")!;
+const unlink = document.querySelector<HTMLButtonElement>("#claude-unlink")!;
+const deleteDialog = document.querySelector<HTMLDialogElement>("#delete-room-dialog")!;
+const deleteForm = document.querySelector<HTMLFormElement>("#delete-room-form")!;
+const deleteError = document.querySelector<HTMLElement>("#delete-room-error")!;
+let dialogRoom: SessionView | undefined;
+function setDialogBusy(dialog: HTMLDialogElement, busy: boolean) {
+  for (const control of dialog.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) control.disabled = busy;
+}
+for (const dialog of [claudeDialog, deleteDialog]) {
+  dialog.addEventListener("cancel", event => { if (dialogRoom?.saving) event.preventDefault(); });
+}
+document.querySelector<HTMLButtonElement>("#claude-cancel")!.onclick = () => claudeDialog.close();
+document.querySelector<HTMLButtonElement>("#delete-room-cancel")!.onclick = () => deleteDialog.close();
+linkItem.onclick = async () => {
+  const view = menuView;
+  dismissSessionMenu(true);
+  if (!view?.room) return;
+  dialogRoom = view;
+  claudeError.textContent = "";
+  unlink.hidden = !view.room.claude_id;
+  claudeId.value = view.room.claude_id ?? "";
+  claudeFolder.value = view.room.cwd ?? "";
+  claudeDialog.showModal();
+  claudeId.focus();
+  if (!claudeFolder.value && view.id) {
+    const cwd = await invoke<string | null>("session_cwd", { id: view.id }).catch(() => null);
+    if (cwd && claudeDialog.open && dialogRoom === view && !claudeFolder.value) claudeFolder.value = cwd;
   }
+};
+async function editClaude(clear = false) {
+  const view = dialogRoom;
+  if (!view?.room || view.saving) return;
+  const id = claudeId.value.trim();
+  const cwd = claudeFolder.value.trim();
+  claudeError.textContent = "";
+  if (!clear && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || !formatPosixDrop([cwd]))) {
+    claudeError.textContent = "Enter a full Claude session ID (UUID) and an absolute project folder.";
+    return;
+  }
+  setDialogBusy(claudeDialog, true);
+  try {
+    await saveRoom(view, clear ? { claude_id: null } : { claude_id: id.toLowerCase(), cwd });
+    claudeDialog.close();
+  } catch (error) { claudeError.textContent = String(error); }
+  finally { setDialogBusy(claudeDialog, false); }
+}
+claudeForm.onsubmit = event => { event.preventDefault(); void editClaude(); };
+unlink.onclick = () => void editClaude(true);
+deleteItem.onclick = () => {
+  const view = menuView;
+  dismissSessionMenu(true);
+  if (!view?.room || view.id) return;
+  dialogRoom = view;
+  deleteError.textContent = "";
+  document.querySelector<HTMLElement>("#delete-room-description")!.textContent =
+    `Remove “${view.label}” from Workbench? This does not delete its Claude conversation.`;
+  deleteDialog.showModal();
+};
+deleteForm.onsubmit = async event => {
+  event.preventDefault();
+  const view = dialogRoom;
+  if (!view?.room || view.id || view.saving || view.actions.disabled) return;
+  setDialogBusy(deleteDialog, true);
+  try {
+    await saveRoom(view, { deleted: true, name: "Deleted room", cwd: null, claude_id: null });
+    deleteDialog.close();
+    removeView(view);
+  } catch (error) { deleteError.textContent = String(error); }
+  finally { setDialogBusy(deleteDialog, false); }
 };
 
 const views: SessionView[] = [];
 let active: SessionView | undefined;
+let highestRoom = 0;
+let keeperScanFailed = false;
+
+async function saveRoom(view: SessionView, patch: Partial<Room>) {
+  if (!view.room || view.saving) throw Error("A room update is already in progress.");
+  const room = { ...view.room, ...patch };
+  view.saving = true;
+  try {
+    await invoke("save_room", { room });
+    view.room = room;
+    updateRoomControls(view);
+  } finally { view.saving = false; }
+}
+function updateRoomControls(view: SessionView) {
+  const stopped = Boolean(view.room && !view.id);
+  view.stopped.hidden = view.badge.hidden = !stopped;
+  view.resume.hidden = !(stopped && view.room?.claude_id && shell === "zsh");
+  if (stopped && keeperScanFailed) {
+    view.badge.textContent = "Unknown";
+    view.stopped.firstElementChild!.textContent = "Could not check the shell. Your room is saved. Reopen Workbench to retry.";
+    view.reopen.disabled = view.resume.disabled = true;
+  }
+}
+
 const splitKey = "terminal-workbench.split-pairs";
 type SessionPair = [string, string];
 function readSplitPairs(): SessionPair[] {
@@ -307,9 +424,11 @@ function select(view: SessionView, focus = true) {
   profile.textContent = view.label;
   status.textContent = view.message;
   if (view.id !== undefined) {
-    localStorage.setItem(activeKey, view.id);
     if (focus) view.terminal.focus();
+  } else if (focus && view.room) {
+    (view.resume.hidden ? view.reopen : view.resume).focus({ preventScroll: true });
   }
+  if (view.room) localStorage.setItem(activeKey, view.room.id);
 }
 new ResizeObserver(() => {
   for (const view of visibleViews()) view.fit.fit();
@@ -331,7 +450,25 @@ function createView(label: string): SessionView {
   pane.setAttribute("aria-label", label);
   host.append(pane);
   list.append(row);
-  const view = { label, pane, row, select: selectButton, actions, ...mountTerminal(pane), message: "Opening…" };
+  const terminalHost = document.createElement("div");
+  terminalHost.style.height = "100%";
+  const stopped = document.createElement("div");
+  stopped.className = "room-stopped";
+  stopped.hidden = true;
+  const text = document.createElement("div");
+  text.textContent = "The shell has stopped. The room is saved.";
+  const resume = document.createElement("button");
+  resume.type = "button";
+  resume.textContent = "Resume Conversation";
+  const reopen = document.createElement("button");
+  reopen.type = "button";
+  reopen.textContent = "Reopen Shell";
+  stopped.append(text, resume, reopen);
+  pane.append(terminalHost, stopped);
+  const badge = row.querySelector<HTMLElement>(".room-state")!;
+  const view: SessionView = { label, pane, row, select: selectButton, actions, ...mountTerminal(terminalHost), stopped, resume, reopen, badge, message: "Opening…" };
+  resume.onclick = () => void openSession({ roomView: view, resume: true });
+  reopen.onclick = () => void openSession({ roomView: view });
   pane.addEventListener("focusin", () => {
     if (active !== view && visibleViews().includes(view)) select(view, false);
   });
@@ -346,44 +483,42 @@ function createView(label: string): SessionView {
     showSessionMenu(view, event.key === "ArrowUp");
   };
   views.push(view);
-  select(view);
   return view;
 }
 
-async function endSession(view: SessionView, message: string) {
-  const id = view.id;
-  if (id === undefined) return;
+function markStopped(view: SessionView, id: string) {
+  if (view.id !== id) return;
   view.id = undefined;
-  view.actions.disabled = true;
+  view.inputListener?.dispose();
+  view.resizeListener?.dispose();
+  forgetSplit(id);
+  if (menuView === view) dismissSessionMenu(true);
   view.terminal.options.disableStdin = true;
   view.terminal.options.cursorBlink = false;
-  setStatus(view, "Closing…");
-  try {
-    await invoke("close_session", { id });
-    setStatus(view, message);
-  } catch (error) {
-    view.id = id;
-    setStatus(view, `Close failed: ${error}`);
-    throw error;
-  } finally {
-    view.actions.disabled = false;
-  }
+  setStatus(view, "Shell stopped");
+  updateRoomControls(view);
+  renderLayout();
 }
 
-async function closeView(view: SessionView) {
-  try { await endSession(view, "Closed"); } catch { return; }
-  if (view.info) forgetSession(view.info.id);
-  removeView(view);
+async function endSession(view: SessionView) {
+  const id = view.id;
+  if (!id || view.actions.disabled) return;
+  view.actions.disabled = true;
+  view.terminal.options.disableStdin = true;
+  setStatus(view, "Stopping shell…");
+  try {
+    await invoke("close_session", { id });
+    markStopped(view, id);
+    if (active === view) (view.resume.hidden ? view.reopen : view.resume).focus();
+  } catch (error) {
+    if (view.id === id) view.terminal.options.disableStdin = false;
+    setStatus(view, `Stop failed: ${error}`);
+  } finally { view.actions.disabled = false; }
 }
 
 function removeView(view: SessionView) {
   const index = views.indexOf(view);
   if (index < 0) return;
-  const pair = splitPairs.find(candidate => candidate.includes(view.info?.id ?? ""));
-  const other = active === view && pair
-    ? views.find(item => item !== view && item.id && pair.includes(item.id) && !item.row.hidden)
-    : undefined;
-  forgetSplit(view.info?.id);
   if (active === view) closeFind();
   if (menuView === view) dismissSessionMenu();
   const hadRowFocus = view.row.contains(document.activeElement);
@@ -396,8 +531,7 @@ function removeView(view: SessionView) {
     if (hadRowFocus) active?.terminal.focus();
     return;
   }
-  if (other) select(other);
-  else selectNeighbor(index);
+  selectNeighbor(index);
 }
 
 function selectNeighbor(index: number) {
@@ -441,15 +575,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
       view.replaying = false;
       if (restored) view.fit.fit();
       if (flags & 2) {
-        forgetSplit(id);
-        forgetSession(id);
-        if (view.row.hidden) { removeView(view); return; }
-        if (menuView === view) dismissSessionMenu(true);
-        view.id = undefined;
-        view.terminal.options.disableStdin = true;
-        view.terminal.options.cursorBlink = false;
-        setStatus(view, `${shell} exited`);
-        renderLayout();
+        markStopped(view, id);
         return;
       }
       if (!connected) {
@@ -465,7 +591,10 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
     if (view.id === id) {
       view.replaying = false;
       view.terminal.options.disableStdin = true;
-      setStatus(view, `Disconnected: ${error}`);
+      const current = await invoke<SessionInfo[]>("begin_workspace").catch(() => null);
+      if (view.id !== id) return;
+      if (current && !current.some(info => info.id === id)) markStopped(view, id);
+      else setStatus(view, `Disconnected: ${error}`);
     }
   }
 }
@@ -474,7 +603,8 @@ function connectInput(view: SessionView, id: string) {
   const { terminal } = view;
   let pending = "";
   let writing = false;
-  terminal.onData(async data => {
+  view.inputListener?.dispose();
+  view.inputListener = terminal.onData(async data => {
     if (view.id !== id || view.replaying) return;
     if (pending.length + data.length > 256 * 1024) {
       setStatus(view, "Input buffer full. Send a smaller paste.");
@@ -519,7 +649,8 @@ function connectResize(view: SessionView, id: string, initial: {cols: number, ro
       resizing = false;
     }
   };
-  terminal.onResize(resize);
+  view.resizeListener?.dispose();
+  view.resizeListener = terminal.onResize(resize);
   void resize();
 }
 
@@ -545,37 +676,76 @@ function hideView(view: SessionView) {
   else renderLayout();
 }
 
-function restoreView(info: SessionInfo) {
-  const view = views.find(item => item.id === info.id) ?? attach(info, false);
+async function activateRoom(room: Room) {
+  const view = views.find(item => item.room?.id === room.id);
+  if (!view?.room) return;
+  if (view.room.archived) await saveRoom(view, { archived: false });
   view.row.hidden = false;
-  select(view);
+  setTimeout(() => select(view), 0);
 }
 
-function attach(info: SessionInfo, fresh: boolean) {
-  const view = createView(savedName(info.id) ?? `${shell} ${info.number}`);
-  view.info = info;
-  updateLabel(view, view.label);
-  view.id = info.id;
+function mountRoom(room: Room, info?: SessionInfo, fresh = false) {
+  const view = createView(room.name);
+  view.room = room;
   view.actions.hidden = false;
-  connectInput(view, info.id);
-  if (fresh) view.terminal.options.disableStdin = false;
-  void receive(view, info.id, fresh);
+  view.row.hidden = room.archived;
+  updateLabel(view, room.name);
+  if (info) attachHost(view, info, fresh);
+  else setStatus(view, keeperScanFailed ? "Shell state unavailable" : "Shell stopped");
+  updateRoomControls(view);
   return view;
 }
 
-async function openSession(options: {cwd?: string; pairWith?: SessionView; dialog?: boolean} = {}) {
+function attachHost(view: SessionView, info: SessionInfo, fresh: boolean) {
+  view.id = info.id;
+  view.terminal.reset();
+  setStatus(view, "Connecting…");
+  updateRoomControls(view);
+  connectInput(view, info.id);
+  if (fresh) view.terminal.options.disableStdin = false;
+  void receive(view, info.id, fresh);
+}
+
+function roomFor(info: SessionInfo, migrate = false): Room {
+  const number = migrate ? info.number : highestRoom + 1;
+  highestRoom = Math.max(highestRoom, number);
+  return {
+    id: info.id, number, name: (migrate ? savedName(info.id) : null) || `${shell} ${number}`,
+    archived: migrate && isArchived(info.id), host_id: info.id, cwd: info.start_dir ?? null,
+    claude_id: null, deleted: false,
+  };
+}
+
+async function openSession(options: {cwd?: string; pairWith?: SessionView; dialog?: boolean; roomView?: SessionView; resume?: boolean} = {}) {
   if (opening || add.disabled) return;
-  const initial = options.pairWith ?? active;
+  const reopening = options.roomView;
+  if (reopening && (keeperScanFailed || !reopening.room || reopening.id || reopening.saving || reopening.row.hidden)) return;
+  const initial = reopening ?? options.pairWith ?? active;
+  const cwd = options.cwd ?? reopening?.room?.cwd ?? undefined;
+  const claudeId = options.resume ? reopening?.room?.claude_id : undefined;
+  if (options.resume && !claudeId) return;
   opening = true;
   add.disabled = true;
   projectSubmit.disabled = projectCancel.disabled = true;
+  if (reopening) reopening.actions.disabled = reopening.resume.disabled = reopening.reopen.disabled = true;
   renderLayout();
+  let info: SessionInfo | undefined;
   try {
-    const info = await invoke<SessionInfo>("open_session", {
+    info = await invoke<SessionInfo>("open_session", {
       cols: initial?.terminal.cols ?? 80, rows: initial?.terminal.rows ?? 24,
-      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(claudeId ? { claudeId } : {}),
     });
-    const view = attach(info, true);
+    let view: SessionView;
+    if (reopening) {
+      await saveRoom(reopening, { host_id: info.id });
+      attachHost(reopening, info, true);
+      view = reopening;
+    } else {
+      const room = roomFor(info);
+      await invoke("save_room", { room });
+      view = mountRoom(room, info, true);
+    }
     const left = options.pairWith;
     if (left?.id && views.includes(left) && !left.row.hidden) {
       forgetSplit(left.id);
@@ -585,12 +755,17 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
     if (options.dialog) projectDialog.close();
     select(view);
   } catch (error) {
+    if (info && !views.some(view => view.id === info!.id)) {
+      await invoke("close_session", { id: info.id }).catch(() => {});
+    }
     const message = `Could not open ${shell}: ${error}`;
     if (options.dialog) projectError.textContent = message;
+    else if (reopening) setStatus(reopening, message);
     else status.textContent = message;
   } finally {
     opening = false;
     add.disabled = false;
+    if (reopening) reopening.actions.disabled = reopening.resume.disabled = reopening.reopen.disabled = false;
     projectSubmit.disabled = projectCancel.disabled = false;
     renderLayout();
   }
@@ -677,9 +852,11 @@ async function enableFinderDrop() {
 
 async function startDesktop() {
   try {
-    const [name, sessions] = await Promise.all([
-      invoke<string>("shell_name"), invoke<SessionInfo[]>("begin_workspace"),
+    const [name, found, stored] = await Promise.all([
+      invoke<string>("shell_name"), invoke<SessionInfo[]>("begin_workspace").catch(() => null), invoke<Room[]>("list_rooms"),
     ]);
+    keeperScanFailed = found === null;
+    const sessions = found ?? [];
     shell = name;
     macPalette = (localStorage.getItem(themeKey) ?? (name === "zsh" ? "mac-cli" : "vs-code")) === "mac-cli";
     themeButton.hidden = false;
@@ -710,36 +887,30 @@ async function startDesktop() {
         console.warn("Finder drag-and-drop is unavailable:", error);
       });
     }
-    setupSessionSearch(shell, () => invoke<SessionInfo[]>("begin_workspace"), restoreView, async (id, restored) => {
-      const view = views.find(item => item.id === id);
-      if (!view?.info) {
-        if (restored) {
-          try {
-            const live = await invoke<SessionInfo[]>("begin_workspace");
-            const info = live.find(item => item.id === id);
-            if (info && !isArchived(id) && !views.some(item => item.id === id)) {
-              const before = active;
-              restoreView(info);
-              if (before && !before.row.hidden) select(before);
-            }
-          } catch (error) { status.textContent = `Could not restore session: ${error}`; }
-        }
-        return;
+    const selected = localStorage.getItem(activeKey);
+    const seen = new Set(stored.flatMap(room => [room.id, room.host_id]));
+    highestRoom = stored.reduce((max, room) => Math.max(max, room.number), 0);
+    for (const room of stored) {
+      if (!room.deleted) mountRoom(room, sessions.find(info => info.id === room.host_id));
+    }
+    for (const info of sessions) {
+      if (seen.has(info.id)) continue;
+      const room = roomFor(info, stored.length === 0);
+      if (stored.length !== 0) {
+        room.name = savedName(info.id) ?? room.name;
+        room.archived = isArchived(info.id);
       }
-      updateLabel(view, savedName(id) ?? `${shell} ${view.info.number}`);
-      if (isArchived(id)) hideView(view);
-      else if (view.row.hidden) { view.row.hidden = false; if (!active) select(view); }
-    });
+      await invoke("save_room", { room });
+      mountRoom(room, info);
+    }
+    setupSessionSearch(shell, () => views.flatMap(view =>
+      view.room ? [{ room: view.room, running: Boolean(view.id) }] : []), activateRoom);
     add.disabled = false;
     add.onclick = openEmpty.onclick = () => { if (!splitting) void openSession(); };
-    if (sessions.length) {
-      const selected = localStorage.getItem(activeKey);
-      const restored = sessions.filter(info => !isArchived(info.id)).map(info => attach(info, false));
-      if (restored.length) select(restored.find(view => view.id === selected) ?? restored[0]);
-      else selectNeighbor(0);
-    } else {
-      await openSession();
-    }
+    const visible = views.filter(view => !view.row.hidden);
+    if (visible.length) select(visible.find(view => view.room?.id === selected || view.id === selected) ?? visible[0]);
+    else if (keeperScanFailed || stored.length || views.length) selectNeighbor(0);
+    else await openSession();
   } catch (error) {
     status.textContent = `Could not initialize terminal: ${error}`;
   }
@@ -749,6 +920,7 @@ if (isTauri()) {
   void startDesktop();
 } else {
   const preview = createView("Preview");
+  select(preview);
   setStatus(preview, "Read-only preview");
   preview.terminal.writeln("Open Terminal Workbench on Windows or macOS to start a local session.");
 }

@@ -1,4 +1,16 @@
-export interface SessionInfo { id: string; number: number }
+export interface SessionInfo { id: string; number: number; start_dir?: string }
+export interface Room {
+  id: string;
+  number: number;
+  name: string;
+  archived: boolean;
+  host_id: string | null;
+  cwd: string | null;
+  claude_id: string | null;
+  deleted: boolean;
+}
+export interface SearchRoom { room: Room; running: boolean }
+
 
 const namePrefix = "terminal-workbench.name.";
 const archivePrefix = "terminal-workbench.archived.";
@@ -12,21 +24,11 @@ const message = document.querySelector<HTMLElement>("#archive-message")!;
 
 export function savedName(id: string) { return localStorage.getItem(namePrefix + id); }
 export function isArchived(id: string) { return localStorage.getItem(archivePrefix + id) === "1"; }
-export function setArchived(id: string, archived: boolean) {
-  if (archived) localStorage.setItem(archivePrefix + id, "1");
-  else localStorage.removeItem(archivePrefix + id);
-}
-export function forgetSession(id: string) {
-  if (renameDialog.open && renameDialog.dataset.session === id) renameDialog.close();
-  localStorage.removeItem(namePrefix + id);
-  localStorage.removeItem(archivePrefix + id);
-}
-
-export function renameSession(id: string, current: string, apply: (name: string) => void) {
+export function renameSession(id: string, current: string, apply: (name: string) => Promise<void>) {
   renameDialog.dataset.session = id;
   nameInput.value = current;
   nameInput.setCustomValidity("");
-  renameForm.onsubmit = event => {
+  renameForm.onsubmit = async event => {
     event.preventDefault();
     const name = nameInput.value.trim();
     if (!name) {
@@ -34,9 +36,11 @@ export function renameSession(id: string, current: string, apply: (name: string)
       nameInput.reportValidity();
       return;
     }
-    localStorage.setItem(namePrefix + id, name);
-    apply(name);
-    renameDialog.close();
+    const button = renameForm.querySelector<HTMLButtonElement>('[type="submit"]')!;
+    button.disabled = true;
+    try { await apply(name); renameDialog.close(); }
+    catch (error) { nameInput.setCustomValidity(String(error)); nameInput.reportValidity(); }
+    finally { button.disabled = false; }
   };
   renameDialog.showModal();
   nameInput.select();
@@ -47,9 +51,8 @@ document.querySelector<HTMLButtonElement>("#dismiss-search")!.onclick = () => ar
 
 export function setupSessionSearch(
   shell: string,
-  listLive: () => Promise<SessionInfo[]>,
-  activate: (info: SessionInfo) => void,
-  changed: (id: string, restored: boolean) => void,
+  getRooms: () => SearchRoom[],
+  activate: (room: Room) => Promise<void>,
 ) {
   const find = document.querySelector<HTMLButtonElement>("#find-archived")!;
   const tabs = [
@@ -58,19 +61,15 @@ export function setupSessionSearch(
   ];
   const panel = document.querySelector<HTMLElement>("#session-search-panel")!;
   let tabIndex = 0;
-  let entries: SessionInfo[] = [];
-  let loading = false;
-  let revision = 0;
   const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase();
   function render() {
     const filter = normalize(query.value.trim());
     results.replaceChildren();
-    if (loading) { message.textContent = "Loading…"; return; }
     const archived = tabIndex === 1;
-    const matchingTab = entries.filter(info => isArchived(info.id) === archived);
-    for (const info of matchingTab) {
-      const original = `${shell} ${info.number}`;
-      const name = savedName(info.id) ?? original;
+    const matchingTab = getRooms().filter(entry => entry.room.archived === archived);
+    for (const { room, running } of matchingTab) {
+      const original = `${shell} ${room.number}`;
+      const name = room.name;
       if (!normalize(name).includes(filter) && !normalize(original).includes(filter)) continue;
       const li = document.createElement("li");
       const button = document.createElement("button");
@@ -84,30 +83,14 @@ export function setupSessionSearch(
       }
       const action = document.createElement("small");
       action.className = "search-result-action";
-      action.textContent = archived ? "Restore" : "Open";
+      action.textContent = (archived ? "Restore" : "Open") + (running ? "" : " · Stopped");
       button.append(action);
       button.title = `${action.textContent} ${name}`;
       button.onclick = async () => {
         button.disabled = true;
-        const current = revision;
         try {
-          const live = await listLive();
-          if (!archiveDialog.open || current !== revision) return;
-          entries = live;
-          if (!live.some(entry => entry.id === info.id)) {
-            forgetSession(info.id);
-            render();
-            message.textContent = "This session has exited.";
-            return;
-          }
-          if (isArchived(info.id) !== archived) {
-            render();
-            message.textContent = archived ? "This session is now active." : "This session was archived.";
-            return;
-          }
+          await activate(room);
           archiveDialog.close();
-          if (archived) setArchived(info.id, false);
-          activate(info);
         } catch (error) { message.textContent = String(error); }
         finally { button.disabled = false; }
       };
@@ -125,8 +108,7 @@ export function setupSessionSearch(
     });
     panel.setAttribute("aria-labelledby", tabs[index].id);
     query.setAttribute("aria-label", `Search ${index ? "archived" : "active"} sessions by name`);
-    // Invalidate any in-flight selection from the previous tab.
-    void refresh();
+    render();
     if (focus) tabs[index].focus();
   }
   tabs.forEach((tab, index) => {
@@ -137,30 +119,9 @@ export function setupSessionSearch(
       selectTab(event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index, true);
     };
   });
-  async function refresh() {
-    const current = ++revision;
-    loading = true;
-    render();
-    try {
-      const live = await listLive();
-      if (!archiveDialog.open || current !== revision) return;
-      entries = live;
-      loading = false;
-      render();
-    } catch (error) {
-      if (archiveDialog.open && current === revision) {
-        entries = [];
-        loading = false;
-        message.textContent = String(error);
-      }
-    }
-  }
   find.disabled = false;
   find.onclick = () => {
     query.value = "";
-    entries = [];
-    results.replaceChildren();
-    message.textContent = "Loading…";
     archiveDialog.showModal();
     selectTab(0);
     query.focus();
@@ -172,10 +133,4 @@ export function setupSessionSearch(
     if (first && event.key === "ArrowDown") { event.preventDefault(); first.focus(); }
     if (first && event.key === "Enter") { event.preventDefault(); first.click(); }
   };
-  window.addEventListener("storage", event => {
-    const prefix = [namePrefix, archivePrefix].find(value => event.key?.startsWith(value));
-    if (!prefix) return;
-    changed(event.key!.slice(prefix.length), prefix === archivePrefix && event.newValue === null);
-    if (archiveDialog.open) void refresh();
-  });
 }

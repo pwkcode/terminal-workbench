@@ -1,0 +1,110 @@
+"""Optional UI smoke: serve dist at 127.0.0.1:1432; pip install playwright.
+Set CHROMIUM to a local Chromium binary, or run playwright install chromium.
+Native IPC is mocked; the native catalog and zsh tests run in macOS CI.
+"""
+import os
+from playwright.sync_api import sync_playwright, expect
+
+bootstrap = r"""(() => {
+ const liveKey = "mock-hosts", diskKey = "mock-rooms";
+ const state = (key, fallback) => JSON.parse(localStorage.getItem(key) ?? JSON.stringify(fallback));
+ const set = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+ const original = [
+   {id:"00000000-0000-4000-a000-000000000001", number:1, start_dir:"/tmp/project"},
+   {id:"00000000-0000-4000-a000-000000000002", number:2, start_dir:"/tmp/project"}
+ ];
+ const list = () => state(liveKey, original);
+ window.calls = [];
+ window.stopAll = () => set(liveKey, []);
+ window.isTauri = true;
+ window.__TAURI_INTERNALS__ = {
+   metadata: {currentWindow:{label:"main"},currentWebview:{label:"main"}},
+   transformCallback: () => 1,
+   invoke: async (cmd, args={}) => {
+     window.calls.push({cmd,args});
+     switch (cmd) {
+       case "begin_workspace": return list();
+       case "list_rooms": return state(diskKey, []);
+       case "save_room": {
+         const data=state(diskKey,[]);
+         set(diskKey, [...data.filter(r=>r.id!==args.room.id), structuredClone(args.room)].sort((a,b)=>a.number-b.number));
+         return;
+       }
+       case "shell_name": return "zsh";
+       case "session_cwd": return "/tmp/project";
+       case "close_session": set(liveKey, list().filter(s=>s.id!==args.id)); return;
+       case "open_session": {
+         const room = {id:crypto.randomUUID(),number: list().length+1,start_dir:args.cwd};
+         set(liveKey,[...list(),room]); return room;
+       }
+       case "read_session": return new Promise(()=>{});
+       case "resize_session":
+       case "plugin:event|listen": return;
+       default: throw Error(cmd);
+     }
+   }
+ };
+})()"""
+
+with sync_playwright() as p:
+    binary = os.environ.get("CHROMIUM")
+    browser = p.chromium.launch(executable_path=binary, args=["--no-sandbox"])
+    page = browser.new_page()
+    page.add_init_script(bootstrap)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto("http://127.0.0.1:1432/")
+    first = page.get_by_role("button", name="Actions for zsh 1", exact=True)
+    first.click()
+    page.get_by_role("menuitem", name="Rename…").click()
+    page.locator("#session-name").fill("งานหลัก")
+    page.get_by_role("button", name="Save").click()
+    first = page.get_by_role("button", name="Actions for งานหลัก", exact=True)
+    second = page.get_by_role("button", name="Actions for zsh 2", exact=True)
+    ids = ("fa686e35-9278-4d0a-a42c-1d6e8eeea117", "8de6159f-c8df-4b78-bb01-6f40af71014d")
+    for button, session_id in zip((first, second), ids):
+        button.click()
+        page.get_by_role("menuitem", name="Link Claude Chat…").click()
+        expect(page.locator("#claude-folder")).to_have_value("/tmp/project")
+        page.locator("#claude-id").fill(session_id)
+        page.get_by_role("button", name="Link", exact=True).click()
+        expect(page.locator("#claude-dialog")).to_be_hidden()
+    second.click()
+    page.get_by_role("menuitem", name="Archive", exact=True).click()
+    expect(second).to_be_hidden()
+    page.evaluate("stopAll()")
+    # Simulate relaunch with new WebView state and no keepers left, keeping only disk records.
+    page.evaluate("""() => { const disk=localStorage.getItem("mock-rooms");
+            localStorage.clear(); localStorage.setItem("mock-rooms", disk); stopAll(); }""")
+    page.reload()
+    expect(first).to_be_visible()
+    expect(page.locator(".profile")).to_have_text("งานหลัก")
+    expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').length") == 0
+    page.get_by_role("button", name="Resume Conversation", exact=True).click()
+    expect(page.get_by_text("Connecting…", exact=True)).to_be_visible()
+    launched = page.evaluate("calls.find(x=>x.cmd==='open_session').args")
+    assert launched["claudeId"] == ids[0] and launched["cwd"] == "/tmp/project"
+    first.click()
+    page.get_by_role("menuitem", name="Stop Shell", exact=True).click()
+    expect(first).to_be_visible()
+    expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Find sessions").click()
+    page.get_by_role("tab", name="Archived").click()
+    page.get_by_role("searchbox").fill("ZSH 2")
+    page.locator("#archive-results button").get_by_text("zsh 2", exact=True).click()
+    expect(second).to_be_visible()
+    expect(page.locator(".profile")).to_have_text("zsh 2")
+    page.get_by_role("button", name="Resume Conversation", exact=True).click()
+    expect(page.get_by_text("Connecting…", exact=True)).to_be_visible()
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').map(x=>x.args.claudeId)") == list(ids)
+    page.reload()
+    expect(second).to_be_visible()
+    expect(page.locator(".profile")).to_have_text("zsh 2")
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').length") == 0
+    first.click()
+    page.get_by_role("menuitem", name="Delete Room…").click()
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    expect(first).to_be_visible()
+    assert not errors, errors
+    print("PASS: room survives stopped keepers and reload, two exact Claude links in one folder, archive/restore, stop, and reattach without duplicate launch")

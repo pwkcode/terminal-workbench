@@ -50,6 +50,8 @@ struct Launch {
     rows: u16,
     #[serde(default)]
     cwd: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,7 +145,7 @@ pub fn list(root: &Path) -> io::Result<Vec<Endpoint>> {
     Ok(found)
 }
 
-pub fn spawn(root: &Path, cols: u16, rows: u16, cwd: Option<PathBuf>) -> io::Result<Endpoint> {
+pub fn spawn(root: &Path, cols: u16, rows: u16, cwd: Option<PathBuf>, claude_id: Option<Uuid>) -> io::Result<Endpoint> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -190,6 +192,7 @@ pub fn spawn(root: &Path, cols: u16, rows: u16, cwd: Option<PathBuf>) -> io::Res
                 cols,
                 rows,
                 cwd,
+                claude_id,
             },
         )?;
         let mut line = String::new();
@@ -451,7 +454,7 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
     let alive = record(&launch.root, id, "alive");
     let manifest = record(&launch.root, id, "json");
     #[cfg(target_os = "macos")]
-    let shell = Session::open(launch.cols, launch.rows, launch.cwd.as_deref())?;
+    let shell = Session::open_with_claude(launch.cols, launch.rows, launch.cwd.as_deref(), launch.claude_id)?;
     #[cfg(windows)]
     let shell = Session::open(launch.cols, launch.rows)?;
     let session = Arc::new(shell);
@@ -603,6 +606,7 @@ mod tests {
                 cols: 100,
                 rows: 25,
                 cwd: None,
+                claude_id: None,
             },
             io::sink(),
         ));

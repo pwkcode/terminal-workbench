@@ -94,3 +94,12 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 .session-search-tabs [aria-selected="true"] { color: #fff; border-color: #3794ff; }
 .mac-cli .session-search-tabs [aria-selected="true"] { border-color: #a0aaf0; }
 #archive-results .search-result-action { color: #a0aaf0; margin-left: auto; }
+.room-state { flex-shrink: 0; color: #bdb9a5; font-size: 10px; }
+.room-stopped { position: absolute; z-index: 1; inset: 8px 12px auto; background: #282922; border: 1px solid #55564b; border-radius: 6px; padding: 10px; }
+.room-stopped button { display: inline-block; margin: 8px 8px 0 0; background: #3d3e36; border-radius: 4px; padding: 5px 9px; }
+.room-stopped button:hover { background: #505145; }
+#claude-form label { display: block; margin-top: 10px; }
+#claude-form input { margin-top: 4px; }
+#claude-help { color: #bbb; }
+.room-error { color: #ff9d91; }
+.room-error:empty { display: none; }
