@@ -75,6 +75,23 @@ local build-and-install, not an in-app signed auto-updater.
   test is `python tests/desktop-ui-smoke.py` with Playwright Chromium and Vite
   listening on port 1420; set `WORKBENCH_URL` or `CHROMIUM_BIN` if needed.
 
+### New lines in Claude Code
+
+In Claude Code, **Ctrl+J** inserts a newline without submitting. Workbench on
+macOS also sends distinct extended keystrokes for Shift+Enter and Ctrl+Enter,
+rather than sending plain Enter for either. Claude Code's default **Ctrl+Enter**
+action is **send now**, not newline. If you prefer Ctrl+Enter for newlines, run
+`/keybindings` in Claude Code and add this entry to the existing `Chat` block
+(or add the block if it does not exist):
+
+```json
+{"context":"Chat","bindings":{"ctrl+enter":"chat:newline"}}
+```
+
+Use Shift+Enter if your Claude Code version recognizes the extended shortcut.
+Workbench does not replace your Claude Code settings or remap keys in other apps.
+[Claude Code keybindings](https://code.claude.com/docs/en/keybindings)
+
 ### Build from source
 
 Install Node.js, Rust and the Xcode Command Line Tools. From the project

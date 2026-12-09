@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { modifiedEnterSequence } from "./modified-enter";
 import { formatPosixDrop, isInsideDropPane } from "./path-drop";
 import { Terminal } from "@xterm/xterm";
 import { SearchAddon } from "@xterm/addon-search";
@@ -156,6 +157,16 @@ function mountTerminal(host: HTMLElement) {
   terminal.loadAddon(search);
   // Shell output can render text and ANSI styles. Consume clipboard requests.
   terminal.parser.registerOscHandler(52, () => true);
+  if (shell === "zsh") {
+    terminal.attachCustomKeyEventHandler(event => {
+      const sequence = modifiedEnterSequence(event);
+      if (sequence === undefined) return true;
+      event.preventDefault();
+      // xterm input uses the same bounded onData queue as ordinary keys.
+      if (!terminal.options.disableStdin) terminal.input(sequence, true);
+      return false;
+    });
+  }
   terminal.open(host);
   fit.fit();
   return { terminal, fit, search };

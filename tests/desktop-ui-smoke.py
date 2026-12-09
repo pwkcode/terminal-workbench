@@ -103,6 +103,16 @@ with sync_playwright() as playwright:
     query.fill("Claude CLI")
     expect(page.locator(".right-pane .xterm-selection > div").first).to_be_attached()
     query.press("Escape")
+    for chord, expected in [
+        ("Control+Enter", "\x1b[13;5u"),
+        ("Shift+Enter", "\x1b[13;2u"),
+        ("Control+j", "\n"),
+        ("Enter", "\r"),
+    ]:
+        before = page.evaluate("writes.length")
+        page.keyboard.press(chord)
+        page.wait_for_function("count => writes.length > count", arg=before)
+        assert page.evaluate("index => writes.slice(index)", before) == [{"id": "session-3", "data": expected}]
     page.reload()
     expect(page.locator(".profile")).to_have_text("zsh 3")
     expect(page.locator(".mode")).to_have_text("Local session")
