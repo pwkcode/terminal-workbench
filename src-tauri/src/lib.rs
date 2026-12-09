@@ -113,6 +113,7 @@ mod desktop {
         cols: u16,
         rows: u16,
         cwd: Option<String>,
+        claude_id: Option<Uuid>,
     ) -> Result<Info, String> {
         let root = root(&app)?;
         let entry = worker(move || {
