@@ -7,7 +7,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-import { type SessionInfo, savedName, isArchived, setArchived, forgetSession, renameSession, setupArchive } from "./session-library";
+import { type SessionInfo, savedName, isArchived, setArchived, forgetSession, renameSession, setupSessionSearch } from "./session-library";
 
 
 const host = document.querySelector<HTMLElement>("#terminal")!;
@@ -37,7 +37,7 @@ interface SessionView {
   pane: HTMLElement;
   row: HTMLElement;
   select: HTMLButtonElement;
-  close: HTMLButtonElement;
+  actions: HTMLButtonElement;
   terminal: Terminal;
   fit: FitAddon;
   search: SearchAddon;
@@ -46,6 +46,86 @@ interface SessionView {
   replaying?: boolean;
   info?: SessionInfo;
 }
+const sessionMenu = document.querySelector<HTMLElement>("#session-menu")!;
+const renameItem = document.querySelector<HTMLButtonElement>("#rename-session")!;
+const archiveItem = document.querySelector<HTMLButtonElement>("#archive-session")!;
+const closeItem = document.querySelector<HTMLButtonElement>("#close-session")!;
+let menuView: SessionView | undefined;
+
+function dismissSessionMenu(restoreFocus = false) {
+  const anchor = menuView?.actions;
+  if (!anchor) return;
+  menuView = undefined;
+  sessionMenu.hidden = true;
+  anchor.setAttribute("aria-expanded", "false");
+  if (restoreFocus && anchor.isConnected && !anchor.disabled) anchor.focus();
+}
+
+function showSessionMenu(view: SessionView, last = false) {
+  if (view.actions.disabled || view.row.hidden) return;
+  dismissSessionMenu();
+  menuView = view;
+  renameItem.hidden = archiveItem.hidden = !view.id;
+  sessionMenu.setAttribute("aria-label", `Actions for ${view.label}`);
+  view.actions.setAttribute("aria-expanded", "true");
+  sessionMenu.hidden = false;
+  const anchor = view.actions.getBoundingClientRect();
+  const { width, height } = sessionMenu.getBoundingClientRect();
+  const edge = 6;
+  sessionMenu.style.left = `${Math.max(edge, Math.min(anchor.right - width, innerWidth - width - edge))}px`;
+  const below = anchor.bottom + 4;
+  sessionMenu.style.top = `${below + height <= innerHeight - edge ? below : Math.max(edge, anchor.top - height - 4)}px`;
+  (last || !view.id ? closeItem : renameItem).focus({ preventScroll: true });
+}
+
+sessionMenu.addEventListener("keydown", event => {
+  const items = [renameItem, archiveItem, closeItem].filter(item => !item.hidden);
+  const index = items.findIndex(item => item === document.activeElement);
+  switch (event.key) {
+    case "Escape": dismissSessionMenu(true); break;
+    case "Tab": dismissSessionMenu(true); return; // Continue tabbing from the trigger.
+    case "ArrowDown": items[(index + 1) % items.length].focus(); break;
+    case "ArrowUp": items[(index + items.length - 1) % items.length].focus(); break;
+    case "Home": items[0].focus(); break;
+    case "End": items[items.length - 1].focus(); break;
+    default: return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+});
+
+function outsideSessionMenu(event: Event) {
+  if (!menuView || !(event.target instanceof Node)) return;
+  if (!sessionMenu.contains(event.target) && !menuView.actions.contains(event.target)) dismissSessionMenu();
+}
+document.addEventListener("pointerdown", outsideSessionMenu);
+document.addEventListener("focusin", outsideSessionMenu);
+const dismissOnLayoutChange = () => dismissSessionMenu(sessionMenu.contains(document.activeElement));
+list.addEventListener("scroll", dismissOnLayoutChange);
+window.addEventListener("resize", dismissOnLayoutChange);
+
+renameItem.onclick = () => {
+  const view = menuView;
+  dismissSessionMenu(true);
+  if (view?.id) renameSession(view.id, view.label, name => updateLabel(view, name));
+};
+archiveItem.onclick = () => {
+  const view = menuView;
+  dismissSessionMenu();
+  if (!view?.id) return;
+  setArchived(view.id, true);
+  hideView(view);
+  if (document.activeElement === document.body) active?.terminal.focus();
+};
+closeItem.onclick = () => {
+  const view = menuView;
+  dismissSessionMenu();
+  if (view) {
+    view.select.focus();
+    void closeView(view);
+  }
+};
+
 const views: SessionView[] = [];
 let active: SessionView | undefined;
 const splitKey = "terminal-workbench.split-pairs";
@@ -244,22 +324,27 @@ function setStatus(view: SessionView, message: string) {
 function createView(label: string): SessionView {
   const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
   const selectButton = row.querySelector<HTMLButtonElement>(".select-session")!;
-  const close = row.querySelector<HTMLButtonElement>(".close-session")!;
+  const actions = row.querySelector<HTMLButtonElement>(".session-actions")!;
   selectButton.querySelector("span")!.textContent = label;
-  close.title = `Close ${label}`;
-  close.setAttribute("aria-label", close.title);
-  close.disabled = true;
   const pane = document.createElement("div");
   pane.className = "terminal-pane";
   pane.setAttribute("aria-label", label);
   host.append(pane);
   list.append(row);
-  const view = { label, pane, row, select: selectButton, close, ...mountTerminal(pane), message: "Opening…" };
+  const view = { label, pane, row, select: selectButton, actions, ...mountTerminal(pane), message: "Opening…" };
   pane.addEventListener("focusin", () => {
     if (active !== view && visibleViews().includes(view)) select(view, false);
   });
   selectButton.onclick = () => select(view);
-  close.onclick = () => void closeView(view);
+  actions.onclick = () => {
+    if (menuView === view) dismissSessionMenu(true);
+    else showSessionMenu(view);
+  };
+  actions.onkeydown = event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    showSessionMenu(view, event.key === "ArrowUp");
+  };
   views.push(view);
   select(view);
   return view;
@@ -269,7 +354,7 @@ async function endSession(view: SessionView, message: string) {
   const id = view.id;
   if (id === undefined) return;
   view.id = undefined;
-  view.close.disabled = true;
+  view.actions.disabled = true;
   view.terminal.options.disableStdin = true;
   view.terminal.options.cursorBlink = false;
   setStatus(view, "Closing…");
@@ -281,7 +366,7 @@ async function endSession(view: SessionView, message: string) {
     setStatus(view, `Close failed: ${error}`);
     throw error;
   } finally {
-    view.close.disabled = false;
+    view.actions.disabled = false;
   }
 }
 
@@ -300,11 +385,17 @@ function removeView(view: SessionView) {
     : undefined;
   forgetSplit(view.info?.id);
   if (active === view) closeFind();
+  if (menuView === view) dismissSessionMenu();
+  const hadRowFocus = view.row.contains(document.activeElement);
   views.splice(index, 1);
   view.terminal.dispose();
   view.pane.remove();
   view.row.remove();
-  if (active !== view) { renderLayout(); return; }
+  if (active !== view) {
+    renderLayout();
+    if (hadRowFocus) active?.terminal.focus();
+    return;
+  }
   if (other) select(other);
   else selectNeighbor(index);
 }
@@ -353,7 +444,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
         forgetSplit(id);
         forgetSession(id);
         if (view.row.hidden) { removeView(view); return; }
-        for (const button of view.row.querySelectorAll<HTMLButtonElement>(".rename-session, .archive-session")) button.hidden = true;
+        if (menuView === view) dismissSessionMenu(true);
         view.id = undefined;
         view.terminal.options.disableStdin = true;
         view.terminal.options.cursorBlink = false;
@@ -437,15 +528,14 @@ function updateLabel(view: SessionView, name: string) {
   view.select.querySelector("span")!.textContent = name;
   view.select.title = name;
   view.pane.setAttribute("aria-label", name);
-  for (const [selector, action] of [[".rename-session", "Rename"], [".archive-session", "Archive"], [".close-session", "Close"]]) {
-    const button = view.row.querySelector<HTMLButtonElement>(selector)!;
-    button.title = `${action} ${name}`;
-    button.setAttribute("aria-label", button.title);
-  }
+  view.actions.title = `Actions for ${name}`;
+  view.actions.setAttribute("aria-label", view.actions.title);
+  if (menuView === view) sessionMenu.setAttribute("aria-label", view.actions.title);
   if (active === view) profile.textContent = name;
 }
 
 function hideView(view: SessionView) {
+  if (menuView === view) dismissSessionMenu();
   forgetSplit(view.id);
   view.row.hidden = true;
   view.pane.inert = true;
@@ -464,20 +554,9 @@ function restoreView(info: SessionInfo) {
 function attach(info: SessionInfo, fresh: boolean) {
   const view = createView(savedName(info.id) ?? `${shell} ${info.number}`);
   view.info = info;
-  const rename = view.row.querySelector<HTMLButtonElement>(".rename-session")!;
-  const archive = view.row.querySelector<HTMLButtonElement>(".archive-session")!;
-  rename.hidden = archive.hidden = false;
   updateLabel(view, view.label);
-  rename.onclick = () => {
-    if (view.id) renameSession(view.id, view.label, name => updateLabel(view, name));
-  };
-  archive.onclick = () => {
-    if (!view.id) return;
-    setArchived(view.id, true);
-    hideView(view);
-  };
   view.id = info.id;
-  view.close.disabled = false;
+  view.actions.hidden = false;
   connectInput(view, info.id);
   if (fresh) view.terminal.options.disableStdin = false;
   void receive(view, info.id, fresh);
@@ -631,7 +710,7 @@ async function startDesktop() {
         console.warn("Finder drag-and-drop is unavailable:", error);
       });
     }
-    setupArchive(shell, () => invoke<SessionInfo[]>("begin_workspace"), restoreView, async (id, restored) => {
+    setupSessionSearch(shell, () => invoke<SessionInfo[]>("begin_workspace"), restoreView, async (id, restored) => {
       const view = views.find(item => item.id === id);
       if (!view?.info) {
         if (restored) {
@@ -670,7 +749,6 @@ if (isTauri()) {
   void startDesktop();
 } else {
   const preview = createView("Preview");
-  preview.close.hidden = true;
   setStatus(preview, "Read-only preview");
   preview.terminal.writeln("Open Terminal Workbench on Windows or macOS to start a local session.");
 }

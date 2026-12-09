@@ -3,7 +3,6 @@ name: Build macOS preview release
 on:
   push:
     branches: [release/macos-preview]
-    paths: ['.github/workflows/macos-preview.yml']
 
 permissions:
   contents: read
@@ -124,7 +123,7 @@ jobs:
           cat > notes.md <<EOF
           macOS 13+ Universal app for both Apple Silicon and Intel. Download the Universal ZIP in Assets, unzip it, and open Terminal Workbench.app. No local build required.
 
-          Includes Finder path drops, project folders, split sessions, Mac CLI theme, and Ctrl+Enter/Shift+Enter multiline input. Built from commit $GITHUB_SHA.
+          Includes a per-session ⋮ menu and a session finder with Active and Archived tabs. Opening an active result switches to it; opening an archived result restores and selects it. Finder path drops, project folders, splits, the Mac CLI theme, and multiline input are still available. Built from commit $GITHUB_SHA.
 
           This preview is ad-hoc signed, not notarized by Apple. macOS may show a security prompt. The package and architecture checks passed on a GitHub macOS runner; physical Mac Finder and Claude CLI UI acceptance remain open.
           EOF

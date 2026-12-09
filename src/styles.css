@@ -23,7 +23,6 @@ button:disabled { opacity: .45; cursor: default; }
 .select-session { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 2px; min-height: 32px; min-width: 0; flex: 1; }
 .select-session span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .select-session svg { flex: 0 0 16px; width: 16px; fill: none; stroke: currentColor; stroke-width: 1.25; }
-.close-session { flex-shrink: 0; font-size: 16px; color: #aaa; }
 .panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .bar { border-bottom: 1px solid #2b2b2b; gap: 8px; }
 h1 { align-self: stretch; display: flex; align-items: center; border-bottom: 1px solid #0078d4; }
@@ -74,3 +73,24 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 #project-help, #project-error { margin: 8px 0 0; }
 #project-error { color: #ff9e90; }
 #project-error:empty { display: none; }
+
+.session-actions svg { fill: currentColor; stroke: none; }
+.session-actions[aria-expanded="true"] { background: #454545; }
+#session-menu {
+  position: fixed; z-index: 4; width: 156px; max-width: calc(100vw - 12px);
+  padding: 4px; border: 1px solid #515151; border-radius: 6px;
+  background: #252526; box-shadow: 0 4px 16px #0008;
+}
+#session-menu button { display: block; width: 100%; padding: 6px 9px; border-radius: 3px; text-align: left; }
+#session-menu button:hover, #session-menu button:focus-visible { background: #414141; }
+#session-menu .destructive { color: #ff9d91; }
+#session-menu:has(#archive-session:not([hidden])) .destructive { border-top: 1px solid #515151; }
+.mac-cli #session-menu { background: #282922; border-color: #55564b; }
+.mac-cli #session-menu button:hover, .mac-cli #session-menu button:focus-visible { background: #3d3e36; }
+
+.session-search-tabs { display: flex; gap: 6px; margin-top: 10px; border-bottom: 1px solid #515151; }
+.session-search-tabs button { padding: 6px 10px; border-bottom: 2px solid transparent; }
+.session-search-tabs button:hover { background: #353535; }
+.session-search-tabs [aria-selected="true"] { color: #fff; border-color: #3794ff; }
+.mac-cli .session-search-tabs [aria-selected="true"] { border-color: #a0aaf0; }
+#archive-results .search-result-action { color: #a0aaf0; margin-left: auto; }

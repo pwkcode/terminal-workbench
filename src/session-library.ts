@@ -45,21 +45,30 @@ nameInput.oninput = () => nameInput.setCustomValidity("");
 document.querySelector<HTMLButtonElement>("#cancel-rename")!.onclick = () => renameDialog.close();
 document.querySelector<HTMLButtonElement>("#dismiss-search")!.onclick = () => archiveDialog.close();
 
-export function setupArchive(
+export function setupSessionSearch(
   shell: string,
   listLive: () => Promise<SessionInfo[]>,
-  restore: (info: SessionInfo) => void,
+  activate: (info: SessionInfo) => void,
   changed: (id: string, restored: boolean) => void,
 ) {
   const find = document.querySelector<HTMLButtonElement>("#find-archived")!;
+  const tabs = [
+    document.querySelector<HTMLButtonElement>("#search-active")!,
+    document.querySelector<HTMLButtonElement>("#search-archived")!,
+  ];
+  const panel = document.querySelector<HTMLElement>("#session-search-panel")!;
+  let tabIndex = 0;
   let entries: SessionInfo[] = [];
+  let loading = false;
   let revision = 0;
   const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase();
   function render() {
     const filter = normalize(query.value.trim());
     results.replaceChildren();
-    const archived = entries.filter(info => isArchived(info.id));
-    for (const info of archived) {
+    if (loading) { message.textContent = "Loading…"; return; }
+    const archived = tabIndex === 1;
+    const matchingTab = entries.filter(info => isArchived(info.id) === archived);
+    for (const info of matchingTab) {
       const original = `${shell} ${info.number}`;
       const name = savedName(info.id) ?? original;
       if (!normalize(name).includes(filter) && !normalize(original).includes(filter)) continue;
@@ -73,7 +82,11 @@ export function setupArchive(
         detail.textContent = original;
         button.append(detail);
       }
-      button.title = `Restore ${name}`;
+      const action = document.createElement("small");
+      action.className = "search-result-action";
+      action.textContent = archived ? "Restore" : "Open";
+      button.append(action);
+      button.title = `${action.textContent} ${name}`;
       button.onclick = async () => {
         button.disabled = true;
         const current = revision;
@@ -87,26 +100,59 @@ export function setupArchive(
             message.textContent = "This session has exited.";
             return;
           }
+          if (isArchived(info.id) !== archived) {
+            render();
+            message.textContent = archived ? "This session is now active." : "This session was archived.";
+            return;
+          }
           archiveDialog.close();
-          setArchived(info.id, false);
-          restore(info);
+          if (archived) setArchived(info.id, false);
+          activate(info);
         } catch (error) { message.textContent = String(error); }
         finally { button.disabled = false; }
       };
       li.append(button);
       results.append(li);
     }
-    message.textContent = results.childElementCount ? "" : archived.length ? "No matching sessions." : "No archived sessions.";
+    message.textContent = results.childElementCount ? "" : matchingTab.length
+      ? "No matching sessions." : archived ? "No archived sessions." : "No active sessions.";
   }
+  function selectTab(index: number, focus = false) {
+    tabIndex = index;
+    tabs.forEach((tab, i) => {
+      tab.setAttribute("aria-selected", String(i === index));
+      tab.tabIndex = i === index ? 0 : -1;
+    });
+    panel.setAttribute("aria-labelledby", tabs[index].id);
+    query.setAttribute("aria-label", `Search ${index ? "archived" : "active"} sessions by name`);
+    // Invalidate any in-flight selection from the previous tab.
+    void refresh();
+    if (focus) tabs[index].focus();
+  }
+  tabs.forEach((tab, index) => {
+    tab.onclick = () => selectTab(index);
+    tab.onkeydown = event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      selectTab(event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index, true);
+    };
+  });
   async function refresh() {
     const current = ++revision;
+    loading = true;
+    render();
     try {
       const live = await listLive();
       if (!archiveDialog.open || current !== revision) return;
       entries = live;
+      loading = false;
       render();
     } catch (error) {
-      if (archiveDialog.open && current === revision) message.textContent = String(error);
+      if (archiveDialog.open && current === revision) {
+        entries = [];
+        loading = false;
+        message.textContent = String(error);
+      }
     }
   }
   find.disabled = false;
@@ -116,8 +162,8 @@ export function setupArchive(
     results.replaceChildren();
     message.textContent = "Loading…";
     archiveDialog.showModal();
+    selectTab(0);
     query.focus();
-    void refresh();
   };
   query.oninput = render;
   query.onkeydown = event => {
