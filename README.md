@@ -31,7 +31,23 @@ the executable permission. This local test build is ad-hoc signed and has no
 Apple notarization.
 
 The checked-in ZIP is an older package. To try the Finder and Mac CLI changes,
-build from the updated source rather than reusing that ZIP.
+build or update from the source branch instead of reusing the ZIP.
+
+### Update a Mac install from Git
+
+After checking out a branch containing the updater, run this in the repo:
+
+```sh
+npm run update:mac
+```
+
+This fetches and fast-forwards the **current tracking branch**, builds the app
+natively, and installs **Terminal Workbench.app** in `~/Applications`. It refuses
+a dirty, detached, ahead or divergent checkout; it does not discard your work.
+If the build fails it leaves the currently installed app alone. Quit and reopen
+the app after installing; the updater does not stop your terminal sessions.
+Install Node.js 22.12+, Rust and the Xcode Command Line Tools first. This is
+local build-and-install, not an in-app signed auto-updater.
 
 ### Mac terminal controls
 
@@ -45,10 +61,19 @@ build from the updated source rather than reusing that ZIP.
   Cmd+T for a new session, and Cmd+K to clear the terminal's scrollback view.
   Ctrl+C remains a shell interrupt. The sidebar magnifier searches archived
   session names, not terminal output.
+- Use **Folder** (Cmd+Shift+O) to start a terminal in an existing absolute
+  folder. Enter the raw path, or drop the folder onto the dialog, then click Open.
+- Use **Split** (Cmd+D) to open a second independent terminal. It starts at the
+  original zsh process’s current directory when the keeper can read it; an
+  older keeper falls back to the saved starting folder if available, otherwise
+  HOME. Click either pane to focus it. **Unsplit** keeps both sessions running.
+  The split is restored when both sessions are still alive after reopening.
 - Run `npm test` on Node 22.12+ for the path formatting tests. On macOS also test
   real Finder drops on Retina, standard clipboard behavior, and Claude CLI.
   See [the parity backlog](https://github.com/pwkcode/terminal-workbench/issues/2)
-  for splits, project working directories and physical-device acceptance.
+  for physical-device acceptance, profiles and links. The mocked desktop smoke
+  test is `python tests/desktop-ui-smoke.py` with Playwright Chromium and Vite
+  listening on port 1420; set `WORKBENCH_URL` or `CHROMIUM_BIN` if needed.
 
 ### Build from source
 

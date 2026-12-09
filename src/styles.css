@@ -61,9 +61,16 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 .terminal-find-bar { position: absolute; top: 6px; right: 9px; z-index: 3; display: flex; gap: 3px; align-items: center; max-width: calc(100% - 18px); background: #292929; border: 1px solid #515151; border-radius: 4px; padding: 4px; }
 .terminal-find-bar input { font: inherit; color: inherit; background: #202020; border: 1px solid #656565; min-width: 0; padding: 4px; }
 #terminal-find-status { font-size: 11px; white-space: nowrap; }
-#terminal.finder-drop-target::after { content: ""; position: absolute; inset: 2px; z-index: 2; border: 2px dashed #9caeff; pointer-events: none; }
 .mac-cli { color: #c7c7c5; background: #25261f; }
 .mac-cli .sidebar { background: #20211c; border-color: #3b3c34; }
 .mac-cli .bar, .mac-cli .mode { border-color: #3b3c34; }
 .mac-cli h1, .mac-cli .session-row.active { border-color: #a0aaf0; }
 .mac-cli .session-row.active { background: #373832; }
+#terminal.has-split .left-pane { right: 50%; }
+#terminal.has-split .right-pane { left: 50%; border-left: 1px solid #585951; }
+#terminal.has-split .focused-pane { box-shadow: inset 0 2px #8b96d2; }
+.terminal-pane.finder-drop-target::after { content: ""; position: absolute; inset: 2px; z-index: 2; border: 2px dashed #9caeff; pointer-events: none; }
+#project-dialog.finder-drop-target { outline: 2px dashed #9caeff; }
+#project-help, #project-error { margin: 8px 0 0; }
+#project-error { color: #ff9e90; }
+#project-error:empty { display: none; }

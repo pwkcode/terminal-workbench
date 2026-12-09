@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::process::CommandExt;
+use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::Mutex;
@@ -75,7 +76,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(cols: u16, rows: u16) -> io::Result<Self> {
+    pub fn open(cols: u16, rows: u16, cwd: Option<&Path>) -> io::Result<Self> {
         let mut size = dimensions(cols, rows)?;
         let (mut master, mut slave) = (-1, -1);
         syscall(unsafe {
@@ -97,7 +98,9 @@ impl Session {
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        } else if let Some(home) = std::env::var_os("HOME") {
             cmd.current_dir(home);
         }
         if std::env::var_os("LANG").is_none() {
@@ -115,6 +118,37 @@ impl Session {
             master,
             child: Mutex::new(Some(cmd.spawn()?)),
         })
+    }
+
+    // Query only this session's zsh leader, not an arbitrary process or a
+    // foreground child whose CWD may differ. Keep the child reserved while
+    // querying so its PID cannot be reused during this lookup.
+    pub fn current_dir(&self) -> Option<PathBuf> {
+        let guard = self.child.lock().ok()?;
+        let pid = guard.as_ref()?.id() as libc::pid_t;
+        let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+        let size = size_of::<libc::proc_vnodepathinfo>() as i32;
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDVNODEPATHINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        let raw = &info.pvi_cdir.vip_path;
+        // The C array is contiguous bytes, though libc may represent the
+        // elements as fixed-size chunks. Keep the read within the field.
+        let bytes =
+            unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), size_of_val(raw)) };
+        let end = bytes.iter().position(|&c| c == 0)?;
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(&bytes[..end]));
+        path.is_absolute().then_some(path)
     }
 
     fn finish(child: &mut Option<Child>) -> io::Result<()> {
@@ -251,8 +285,36 @@ mod tests {
     }
 
     #[test]
+    fn zsh_starts_in_the_project_and_reports_live_directory() {
+        let root = std::env::temp_dir().join(format!("tw-test โปรเจกต์ {}", uuid::Uuid::new_v4()));
+        let child = root.join("sub folder");
+        std::fs::create_dir_all(&child).unwrap();
+        let root = root.canonicalize().unwrap();
+        let child = child.canonicalize().unwrap();
+        let shell = Session::open(100, 30, Some(&root)).unwrap();
+        struct Cleanup<'a>(&'a Session, &'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.close();
+                let _ = std::fs::remove_dir_all(self.1);
+            }
+        }
+        let _cleanup = Cleanup(&shell, &root);
+        shell
+            .write(b"unset HISTFILE; printf 'READY%s\\n' CWD\r")
+            .unwrap();
+        expect(&shell, b"READYCWD");
+        assert_eq!(shell.current_dir().as_ref(), Some(&root));
+        shell
+            .write(b"cd -- 'sub folder' && printf 'CHILD%s\\n' CWD\r")
+            .unwrap();
+        expect(&shell, b"CHILDCWD");
+        assert_eq!(shell.current_dir().as_ref(), Some(&child));
+    }
+
+    #[test]
     fn zsh_interactive_lifecycle() {
-        let shell = Session::open(100, 30).unwrap();
+        let shell = Session::open(100, 30, None).unwrap();
         struct Cleanup<'a>(&'a Session);
         impl Drop for Cleanup<'_> {
             fn drop(&mut self) {
