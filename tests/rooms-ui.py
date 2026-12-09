@@ -19,6 +19,16 @@ bootstrap = r"""(() => {
    localStorage.setItem("mock-damaged", "1");
    set(liveKey, [{id: skipped, number: 3, start_dir:"/tmp/project"}]);
  };
+ window.roomChatId = n=>`ba686e35-9278-4d0a-a42c-${String(n).padStart(12,"0")}`;
+ window.seedStopped = () => {
+   localStorage.clear();
+   set(liveKey, []);
+   localStorage.setItem("mock-lazy", "1");
+   set(diskKey, Array.from({length:12}, (_,i)=>({
+     id:`saved-room-${i+1}`, number:i+1, name:`Saved ${i+1}`, host_id:null, cwd:"/tmp/project",
+     claude_id:window.roomChatId(i+1), archived:i===11, deleted:false
+   })));
+ };
  window.calls = [];
  window.stopAll = () => set(liveKey, []);
  window.isTauri = true;
@@ -46,7 +56,17 @@ bootstrap = r"""(() => {
          const room = {id:crypto.randomUUID(),number: list().length+1,start_dir:args.cwd};
          set(liveKey,[...list(),room]); return room;
        }
-       case "read_session": return new Promise(()=>{});
+       case "read_session": {
+         if (!localStorage.getItem("mock-lazy")) return new Promise(()=>{});
+         await new Promise(resolve=>setTimeout(resolve,args.cursor===0?20:140));
+         // Deliberately allow old replies to arrive after a room is stopped.
+         const data=new TextEncoder().encode("synthetic shell output\r\n");
+         const frame=new ArrayBuffer(13+data.length), header=new DataView(frame);
+         header.setUint16(1,80,true); header.setUint16(3,24,true);
+         header.setBigUint64(5,BigInt((args.cursor??0)+data.length),true);
+         new Uint8Array(frame,13).set(data);
+         return frame;
+       }
        case "resize_session":
        case "plugin:event|listen": return;
        default: throw Error(cmd);
@@ -120,3 +140,35 @@ with sync_playwright() as p:
     expect(first).to_be_visible()
     assert not errors, errors
     print("PASS: room survives stopped keepers and reload, two exact Claude links in one folder, archive/restore, stop, and reattach without duplicate launch")
+
+    page.evaluate("seedStopped()")
+    page.reload()
+    expect(page.locator(".session-row")).to_have_count(12)
+    expect(page.locator(".xterm")).to_have_count(0)
+    first_saved=page.locator(".select-session").filter(has_text="Saved 1").first
+    second_saved=page.get_by_title("Saved 2", exact=True)
+    first_saved.click()
+    expect(page.locator(".xterm")).to_have_count(0)
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').length") == 0
+    page.get_by_role("button", name="Find sessions").click()
+    page.get_by_role("tab",name="Archived").click()
+    page.get_by_role("searchbox").fill("Saved 12")
+    page.locator("#archive-results button").get_by_text("Saved 12",exact=True).click()
+    expect(page.locator(".profile")).to_have_text("Saved 12")
+    expect(page.locator(".xterm")).to_have_count(0)
+    saved_menu=page.get_by_role("button",name="Actions for Saved 12",exact=True)
+    for _ in range(3):
+        page.get_by_role("button",name="Resume Conversation",exact=True).click()
+        expect(page.locator(".xterm")).to_have_count(1)
+        expect(page.get_by_text("Local session",exact=True)).to_be_visible()
+        saved_menu.click()
+        page.get_by_role("menuitem",name="Stop Shell",exact=True).click()
+        expect(page.get_by_text("Shell stopped",exact=True)).to_be_visible()
+        second_saved.click()
+        expect(page.locator(".xterm")).to_have_count(0)
+        page.get_by_title("Saved 12",exact=True).click()
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').map(x=>x.args.claudeId)") == [
+        page.evaluate("roomChatId(12)")
+    ] * 3
+    assert not errors, errors
+    print("PASS: 12 stopped room rows and archived restore without xterm, repeated resume/stop with late replies")
