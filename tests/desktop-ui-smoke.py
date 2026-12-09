@@ -104,7 +104,7 @@ with sync_playwright() as playwright:
     expect(page.locator(".right-pane .xterm-selection > div").first).to_be_attached()
     query.press("Escape")
     for chord, expected in [
-        ("Control+Enter", "\x1b[13;5u"),
+        ("Control+Enter", "\x1b[13;2u"),
         ("Shift+Enter", "\x1b[13;2u"),
         ("Control+j", "\n"),
         ("Enter", "\r"),
@@ -131,4 +131,4 @@ with sync_playwright() as playwright:
     page.reload()
     expect(page.locator("#terminal-theme")).to_have_text("VS Code")
     assert not errors, errors
-    print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, Cmd+F, unsplit, and palette persistence")
+    print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, and palette persistence")

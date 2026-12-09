@@ -5,8 +5,8 @@ import { modifiedEnterSequence } from "../src/modified-enter.ts";
 const enter = { type: "keydown", key: "Enter", ctrlKey: false,
   shiftKey: false, altKey: false, metaKey: false, isComposing: false };
 
-test("Ctrl and Shift Enter are encoded distinctly without a submit byte", () => {
-  assert.equal(modifiedEnterSequence({ ...enter, ctrlKey: true }), "\x1b[13;5u");
+test("Ctrl and Shift Enter both request multiline without a submit byte", () => {
+  assert.equal(modifiedEnterSequence({ ...enter, ctrlKey: true }), "\x1b[13;2u");
   assert.equal(modifiedEnterSequence({ ...enter, shiftKey: true }), "\x1b[13;2u");
 });
 

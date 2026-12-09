@@ -77,20 +77,12 @@ local build-and-install, not an in-app signed auto-updater.
 
 ### New lines in Claude Code
 
-In Claude Code, **Ctrl+J** inserts a newline without submitting. Workbench on
-macOS also sends distinct extended keystrokes for Shift+Enter and Ctrl+Enter,
-rather than sending plain Enter for either. Claude Code's default **Ctrl+Enter**
-action is **send now**, not newline. If you prefer Ctrl+Enter for newlines, run
-`/keybindings` in Claude Code and add this entry to the existing `Chat` block
-(or add the block if it does not exist):
-
-```json
-{"context":"Chat","bindings":{"ctrl+enter":"chat:newline"}}
-```
-
-Use Shift+Enter if your Claude Code version recognizes the extended shortcut.
-Workbench does not replace your Claude Code settings or remap keys in other apps.
-[Claude Code keybindings](https://code.claude.com/docs/en/keybindings)
+In Workbench on macOS, **Ctrl+Enter** and **Shift+Enter** both send the
+Shift+Enter multiline key; plain **Enter** is unchanged. No Claude keybinding or
+terminal-setup changes are required. This is a Workbench default and does not
+modify your shell or Claude configuration. In programs that do not recognize
+extended keys, handling may differ; in Claude Code, **Ctrl+J** also inserts a
+newline. [Claude Code multiline shortcuts](https://code.claude.com/docs/en/interactive-mode#multiline-input)
 
 ### Build from source
 
