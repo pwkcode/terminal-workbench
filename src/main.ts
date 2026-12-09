@@ -1,5 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { formatPosixDrop, isInsideDropPane } from "./path-drop";
 import { Terminal } from "@xterm/xterm";
+import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
@@ -12,6 +15,11 @@ const profile = document.querySelector<HTMLElement>(".profile")!;
 const list = document.querySelector<HTMLUListElement>("#session-list")!;
 const template = document.querySelector<HTMLTemplateElement>("#session-row")!;
 const add = document.querySelector<HTMLButtonElement>("#new-session")!;
+const themeButton = document.querySelector<HTMLButtonElement>("#terminal-theme")!;
+const findButton = document.querySelector<HTMLButtonElement>("#terminal-find")!;
+const findBar = document.querySelector<HTMLElement>(".terminal-find-bar")!;
+const findQuery = document.querySelector<HTMLInputElement>("#terminal-query")!;
+const findStatus = document.querySelector<HTMLElement>("#terminal-find-status")!;
 const empty = document.querySelector<HTMLElement>(".empty")!;
 const openEmpty = document.querySelector<HTMLButtonElement>("#open-empty")!;
 
@@ -23,6 +31,7 @@ interface SessionView {
   close: HTMLButtonElement;
   terminal: Terminal;
   fit: FitAddon;
+  search: SearchAddon;
   message: string;
   id?: string;
   replaying?: boolean;
@@ -33,32 +42,103 @@ let active: SessionView | undefined;
 const activeKey = "terminal-workbench.active";
 let shell = "Terminal";
 
-function mountTerminal(host: HTMLElement) {
-  const terminal = new Terminal({
-    disableStdin: true,
-    cursorBlink: false,
-    fontFamily: 'Menlo, Monaco, "Cascadia Mono", Consolas, monospace',
-    fontSize: 14,
-    theme: {
+const vscodeTheme = {
       background: "#181818", foreground: "#cccccc", cursor: "#cccccc",
       selectionBackground: "#264f78", black: "#000000", red: "#cd3131",
       green: "#0dbc79", yellow: "#e5e510", blue: "#2472c8", magenta: "#bc3fbc",
       cyan: "#11a8cd", white: "#e5e5e5", brightBlack: "#666666", brightRed: "#f14c4c",
       brightGreen: "#23d18b", brightYellow: "#f5f543", brightBlue: "#3b8eea",
       brightMagenta: "#d670d6", brightCyan: "#29b8db", brightWhite: "#ffffff",
-    },
+    };
+const macTheme = {
+  ...vscodeTheme,
+  background: "#25261f", foreground: "#c7c7c5", cursor: "#e7e7e2",
+  selectionBackground: "#4a4940", brightBlack: "#999999", white: "#c7c7c5",
+  brightWhite: "#f6f6f4", green: "#50ba69", brightGreen: "#70cf82", brightBlue: "#b0bbff",
+  blue: "#a0aaf0", magenta: "#b9a1db",
+};
+const themeKey = "terminal-workbench.theme";
+let macPalette = false;
+function currentTheme() { return macPalette ? macTheme : vscodeTheme; }
+
+function applyTheme() {
+  document.documentElement.classList.toggle("mac-cli", macPalette);
+  themeButton.textContent = macPalette ? "Mac CLI" : "VS Code";
+  for (const view of views) view.terminal.options.theme = currentTheme();
+}
+
+function showFind() {
+  if (!active) return;
+  findBar.hidden = false;
+  findQuery.focus();
+  findQuery.select();
+}
+
+function closeFind(restoreFocus = false) {
+  if (findBar.hidden) return;
+  findBar.hidden = true;
+  active?.search.clearDecorations();
+  active?.terminal.clearSelection();
+  findStatus.textContent = "";
+  if (restoreFocus) active?.terminal.focus();
+}
+
+function findOutput(previous = false, incremental = false) {
+  if (!active) return;
+  const query = findQuery.value;
+  if (!query) {
+    active.search.clearDecorations();
+    active.terminal.clearSelection();
+    findStatus.textContent = "";
+    return;
+  }
+  const found = previous
+    ? active.search.findPrevious(query)
+    : active.search.findNext(query, { incremental });
+  findStatus.textContent = found ? "" : "No matches";
+}
+
+findButton.onclick = showFind;
+findQuery.addEventListener("input", () => findOutput(false, true));
+findBar.addEventListener("keydown", event => {
+  if (event.key === "Escape") { event.preventDefault(); closeFind(true); }
+  else if (event.key === "Enter" && event.target === findQuery) {
+    event.preventDefault();
+    findOutput(event.shiftKey);
+  }
+});
+document.querySelector<HTMLButtonElement>("#find-next")!.onclick = () => findOutput();
+document.querySelector<HTMLButtonElement>("#find-previous")!.onclick = () => findOutput(true);
+document.querySelector<HTMLButtonElement>("#close-terminal-find")!.onclick = () => closeFind(true);
+themeButton.onclick = () => {
+  macPalette = !macPalette;
+  localStorage.setItem(themeKey, macPalette ? "mac-cli" : "vs-code");
+  applyTheme();
+};
+
+function mountTerminal(host: HTMLElement) {
+  const terminal = new Terminal({
+    disableStdin: true,
+    cursorBlink: false,
+    fontFamily: 'Menlo, Monaco, "Cascadia Mono", Consolas, monospace',
+    fontSize: 14,
+    theme: currentTheme(),
   });
   const fit = new FitAddon();
+  const search = new SearchAddon();
   terminal.loadAddon(fit);
+  terminal.loadAddon(search);
   // Shell output can render text and ANSI styles. Consume clipboard requests.
   terminal.parser.registerOscHandler(52, () => true);
   terminal.open(host);
   fit.fit();
-  return { terminal, fit };
+  return { terminal, fit, search };
 }
 
 
 function select(view: SessionView) {
+  if (active !== view) closeFind();
+  findButton.disabled = false;
   if (active) {
     active.pane.inert = true;
     active.row.classList.remove("active");
@@ -135,6 +215,7 @@ async function closeView(view: SessionView) {
 function removeView(view: SessionView) {
   const index = views.indexOf(view);
   if (index < 0) return;
+  if (active === view) closeFind();
   views.splice(index, 1);
   view.terminal.dispose();
   view.pane.remove();
@@ -144,10 +225,12 @@ function removeView(view: SessionView) {
 }
 
 function selectNeighbor(index: number) {
+  closeFind();
   active = undefined;
   const next = views.slice(index).find(item => !item.row.hidden) ?? views.slice(0, index).reverse().find(item => !item.row.hidden);
   if (next) select(next);
   else {
+    findButton.disabled = true;
     profile.textContent = "";
     status.textContent = "No active session";
     empty.hidden = false;
@@ -326,12 +409,56 @@ async function openSession() {
   }
 }
 
+async function enableFinderDrop() {
+  await getCurrentWebview().onDragDropEvent(({payload}) => {
+    const view = active;
+    // On macOS, the pinned Wry backend forwards flipped AppKit points, not
+    // backing pixels. DOM bounds are also in points at the default webview zoom.
+    const inside = payload.type !== "leave" && view?.id !== undefined
+      && !view.replaying && !view.terminal.options.disableStdin
+      && !document.querySelector("dialog[open]")
+      && isInsideDropPane(payload.position, view.pane.getBoundingClientRect())
+      && (findBar.hidden || !isInsideDropPane(payload.position, findBar.getBoundingClientRect()));
+    host.classList.toggle("finder-drop-target", Boolean(inside && payload.type !== "drop"));
+    if (!inside || !view || payload.type !== "drop") return;
+    const text = formatPosixDrop(payload.paths);
+    if (text === undefined) {
+      setStatus(view, "Could not insert these paths: unsupported filename.");
+      return;
+    }
+    view.terminal.focus();
+    // Use xterm's paste path and existing write queue; do not add Return.
+    view.terminal.paste(text);
+  });
+}
+
 async function startDesktop() {
   try {
     const [name, sessions] = await Promise.all([
       invoke<string>("shell_name"), invoke<SessionInfo[]>("begin_workspace"),
     ]);
     shell = name;
+    macPalette = (localStorage.getItem(themeKey) ?? (name === "zsh" ? "mac-cli" : "vs-code")) === "mac-cli";
+    themeButton.hidden = false;
+    applyTheme();
+    if (name === "zsh") {
+      window.addEventListener("keydown", event => {
+        if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing
+            || document.querySelector("dialog[open]")) return;
+        const key = event.key.toLowerCase();
+        if (key === "f" && active) showFind();
+        else if (key === "t" && !add.disabled) void openSession();
+        else if (key === "k" && active && findBar.hidden && active.pane.contains(document.activeElement)) active.terminal.clear();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
+    }
+    if (name === "zsh") {
+      void enableFinderDrop().catch(error => {
+        console.warn("Finder drag-and-drop is unavailable:", error);
+      });
+    }
     setupArchive(shell, () => invoke<SessionInfo[]>("begin_workspace"), restoreView, async (id, restored) => {
       const view = views.find(item => item.id === id);
       if (!view?.info) {

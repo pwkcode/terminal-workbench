@@ -30,6 +30,26 @@ to a Mac, expand it there, and open **Terminal Workbench.app**. The ZIP preserve
 the executable permission. This local test build is ad-hoc signed and has no
 Apple notarization.
 
+The checked-in ZIP is an older package. To try the Finder and Mac CLI changes,
+build from the updated source rather than reusing that ZIP.
+
+### Mac terminal controls
+
+- Drag files or folders from Finder over the terminal. The active pane is
+  highlighted; dropping inserts quoted paths at the cursor without pressing Return
+  or changing directories. Drop multiple items to insert separate shell arguments.
+- The Mac CLI palette is the macOS default. Use the theme button to switch to VS
+  Code colors; the app remembers your choice. Claude CLI still renders its own
+  interface and colors over the terminal.
+- Use Cmd+F to find terminal output (Enter/Shift+Enter to move, Escape to close),
+  Cmd+T for a new session, and Cmd+K to clear the terminal's scrollback view.
+  Ctrl+C remains a shell interrupt. The sidebar magnifier searches archived
+  session names, not terminal output.
+- Run `npm test` on Node 22.12+ for the path formatting tests. On macOS also test
+  real Finder drops on Retina, standard clipboard behavior, and Claude CLI.
+  See [the parity backlog](https://github.com/pwkcode/terminal-workbench/issues/2)
+  for splits, project working directories and physical-device acceptance.
+
 ### Build from source
 
 Install Node.js, Rust and the Xcode Command Line Tools. From the project

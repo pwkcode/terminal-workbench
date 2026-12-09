@@ -14,8 +14,18 @@
       <ul id="session-list"></ul>
     </nav>
     <section class="panel" aria-label="Terminal">
-      <header class="bar"><h1>Terminal</h1><span class="profile"></span></header>
+      <header class="bar"><h1>Terminal</h1><span class="profile"></span><div class="terminal-tools">
+        <button type="button" id="terminal-theme" aria-label="Switch terminal color theme" hidden>VS Code</button>
+        <button type="button" id="terminal-find" disabled title="Find in terminal output" aria-label="Find in terminal output">Find</button>
+      </div></header>
       <div id="terminal">
+        <div class="terminal-find-bar" role="search" aria-label="Terminal output" hidden>
+          <input type="search" id="terminal-query" maxlength="256" aria-label="Find in terminal output" placeholder="Find in terminal…" autocomplete="off" />
+          <span id="terminal-find-status" role="status"></span>
+          <button type="button" id="find-previous" aria-label="Previous match">↑</button>
+          <button type="button" id="find-next" aria-label="Next match">↓</button>
+          <button type="button" id="close-terminal-find" aria-label="Close terminal find">×</button>
+        </div>
         <div class="empty" hidden><span>No sessions in sidebar</span><button id="open-empty">Open terminal</button></div>
       </div>
       <footer class="mode" role="status">Read-only preview</footer>
