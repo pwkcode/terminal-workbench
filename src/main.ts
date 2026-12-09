@@ -38,9 +38,9 @@ interface SessionView {
   row: HTMLElement;
   select: HTMLButtonElement;
   actions: HTMLButtonElement;
-  terminal: Terminal;
-  fit: FitAddon;
-  search: SearchAddon;
+  terminalHost: HTMLElement;
+  renderer?: ReturnType<typeof mountTerminal>;
+  cancelWrite?: () => void;
   message: string;
   id?: string;
   replaying?: boolean;
@@ -134,7 +134,7 @@ archiveItem.onclick = async () => {
   try {
     await saveRoom(view, { archived: true });
     hideView(view);
-    if (document.activeElement === document.body) active?.terminal.focus();
+    if (document.activeElement === document.body) active?.renderer?.terminal.focus();
   } catch (error) { setStatus(view, `Archive failed: ${error}`); }
 };
 closeItem.onclick = () => {
@@ -288,11 +288,11 @@ function currentTheme() { return macPalette ? macTheme : vscodeTheme; }
 function applyTheme() {
   document.documentElement.classList.toggle("mac-cli", macPalette);
   themeButton.textContent = macPalette ? "Mac CLI" : "VS Code";
-  for (const view of views) view.terminal.options.theme = currentTheme();
+  for (const view of views) if (view.renderer) view.renderer.terminal.options.theme = currentTheme();
 }
 
 function showFind() {
-  if (!active) return;
+  if (!active?.renderer) return;
   findBar.hidden = false;
   findQuery.focus();
   findQuery.select();
@@ -301,24 +301,25 @@ function showFind() {
 function closeFind(restoreFocus = false) {
   if (findBar.hidden) return;
   findBar.hidden = true;
-  active?.search.clearDecorations();
-  active?.terminal.clearSelection();
+  active?.renderer?.search.clearDecorations();
+  active?.renderer?.terminal.clearSelection();
   findStatus.textContent = "";
-  if (restoreFocus) active?.terminal.focus();
+  if (restoreFocus) active?.renderer?.terminal.focus();
 }
 
 function findOutput(previous = false, incremental = false) {
-  if (!active) return;
+  const renderer = active?.renderer;
+  if (!renderer) return;
   const query = findQuery.value;
   if (!query) {
-    active.search.clearDecorations();
-    active.terminal.clearSelection();
+    renderer.search.clearDecorations();
+    renderer.terminal.clearSelection();
     findStatus.textContent = "";
     return;
   }
   const found = previous
-    ? active.search.findPrevious(query)
-    : active.search.findNext(query, { incremental });
+    ? renderer.search.findPrevious(query)
+    : renderer.search.findNext(query, { incremental });
   findStatus.textContent = found ? "" : "No matches";
 }
 
@@ -405,7 +406,7 @@ function renderLayout() {
     if (view === active) view.select.setAttribute("aria-current", "true");
     else view.select.removeAttribute("aria-current");
   }
-  for (const view of visible) view.fit.fit();
+  for (const view of visible) view.renderer?.fit.fit();
   splitButton.disabled = !active?.id || opening || splitting;
   splitButton.textContent = visible.length === 2 ? "Unsplit" : "Split";
   splitButton.title = visible.length === 2
@@ -416,22 +417,25 @@ function renderLayout() {
 
 function select(view: SessionView, focus = true) {
   if (view.row.hidden) return;
-  if (active !== view) closeFind();
-  findButton.disabled = false;
+  if (active !== view) {
+    closeFind();
+    dropStoppedRenderer(active);
+  }
+  findButton.disabled = !view.renderer;
   active = view;
   empty.hidden = true;
   renderLayout();
   profile.textContent = view.label;
   status.textContent = view.message;
   if (view.id !== undefined) {
-    if (focus) view.terminal.focus();
+    if (focus) view.renderer?.terminal.focus();
   } else if (focus && view.room) {
     (view.resume.hidden ? view.reopen : view.resume).focus({ preventScroll: true });
   }
   if (view.room) localStorage.setItem(activeKey, view.room.id);
 }
 new ResizeObserver(() => {
-  for (const view of visibleViews()) view.fit.fit();
+  for (const view of visibleViews()) view.renderer?.fit.fit();
 }).observe(host);
 
 function setStatus(view: SessionView, message: string) {
@@ -466,7 +470,7 @@ function createView(label: string): SessionView {
   stopped.append(text, resume, reopen);
   pane.append(terminalHost, stopped);
   const badge = row.querySelector<HTMLElement>(".room-state")!;
-  const view: SessionView = { label, pane, row, select: selectButton, actions, ...mountTerminal(terminalHost), stopped, resume, reopen, badge, message: "Opening…" };
+  const view: SessionView = { label, pane, row, select: selectButton, actions, terminalHost, stopped, resume, reopen, badge, message: "Opening…" };
   resume.onclick = () => void openSession({ roomView: view, resume: true });
   reopen.onclick = () => void openSession({ roomView: view });
   pane.addEventListener("focusin", () => {
@@ -486,15 +490,33 @@ function createView(label: string): SessionView {
   return view;
 }
 
+function disposeRenderer(view: SessionView) {
+  // xterm may never call a queued write callback after disposal.
+  view.cancelWrite?.();
+  view.renderer?.terminal.dispose();
+  view.renderer = undefined;
+}
+
+function dropStoppedRenderer(view: SessionView | undefined) {
+  if (view?.room && !view.id) disposeRenderer(view);
+}
+
 function markStopped(view: SessionView, id: string) {
   if (view.id !== id) return;
   view.id = undefined;
+  view.replaying = false;
+  view.cancelWrite?.();
   view.inputListener?.dispose();
   view.resizeListener?.dispose();
   forgetSplit(id);
   if (menuView === view) dismissSessionMenu(true);
-  view.terminal.options.disableStdin = true;
-  view.terminal.options.cursorBlink = false;
+  if (view.renderer) {
+    view.renderer.terminal.options.disableStdin = true;
+    view.renderer.terminal.options.cursorBlink = false;
+  }
+  // Leave the selected room's last output visible until the user switches away.
+  // Stopped background rooms have no renderer; live background rooms are unchanged.
+  if (active !== view) dropStoppedRenderer(view);
   setStatus(view, "Shell stopped");
   updateRoomControls(view);
   renderLayout();
@@ -502,16 +524,17 @@ function markStopped(view: SessionView, id: string) {
 
 async function endSession(view: SessionView) {
   const id = view.id;
-  if (!id || view.actions.disabled) return;
+  const renderer = view.renderer;
+  if (!id || !renderer || view.actions.disabled) return;
   view.actions.disabled = true;
-  view.terminal.options.disableStdin = true;
+  renderer.terminal.options.disableStdin = true;
   setStatus(view, "Stopping shell…");
   try {
     await invoke("close_session", { id });
     markStopped(view, id);
     if (active === view) (view.resume.hidden ? view.reopen : view.resume).focus();
   } catch (error) {
-    if (view.id === id) view.terminal.options.disableStdin = false;
+    if (view.id === id) renderer.terminal.options.disableStdin = false;
     setStatus(view, `Stop failed: ${error}`);
   } finally { view.actions.disabled = false; }
 }
@@ -523,12 +546,12 @@ function removeView(view: SessionView) {
   if (menuView === view) dismissSessionMenu();
   const hadRowFocus = view.row.contains(document.activeElement);
   views.splice(index, 1);
-  view.terminal.dispose();
+  disposeRenderer(view);
   view.pane.remove();
   view.row.remove();
   if (active !== view) {
     renderLayout();
-    if (hadRowFocus) active?.terminal.focus();
+    if (hadRowFocus) active?.renderer?.terminal.focus();
     return;
   }
   selectNeighbor(index);
@@ -536,6 +559,7 @@ function removeView(view: SessionView) {
 
 function selectNeighbor(index: number) {
   closeFind();
+  dropStoppedRenderer(active);
   active = undefined;
   const next = views.slice(index).find(item => !item.row.hidden) ?? views.slice(0, index).reverse().find(item => !item.row.hidden);
   if (next) select(next);
@@ -550,6 +574,8 @@ function selectNeighbor(index: number) {
 }
 
 async function receive(view: SessionView, id: string, fresh: boolean) {
+  const renderer = view.renderer;
+  if (!renderer) return;
   // A new shell starts at byte zero so xterm can answer its startup queries.
   let cursor: number | null = fresh ? 0 : null;
   let connected = false;
@@ -564,33 +590,44 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
       cursor = Number(frame.getBigUint64(5, true));
       view.replaying = Boolean(flags & 1);
       if (view.replaying) {
-        view.terminal.reset();
-        view.terminal.resize(cols, rows);
+        renderer.terminal.reset();
+        renderer.terminal.resize(cols, rows);
       }
       if (bytes.byteLength > 13) {
-        await new Promise<void>(done => view.terminal.write(new Uint8Array(bytes, 13), done));
+        await new Promise<void>((resolve, reject) => {
+          const done = () => {
+            if (view.cancelWrite === done) view.cancelWrite = undefined;
+            resolve();
+          };
+          view.cancelWrite = done;
+          try { renderer.terminal.write(new Uint8Array(bytes, 13), done); }
+          catch (error) {
+            if (view.cancelWrite === done) view.cancelWrite = undefined;
+            reject(error);
+          }
+        });
       }
       if (view.id !== id) return;
       const restored = view.replaying;
       view.replaying = false;
-      if (restored) view.fit.fit();
+      if (restored) renderer.fit.fit();
       if (flags & 2) {
         markStopped(view, id);
         return;
       }
       if (!connected) {
         connectResize(view, id, { cols, rows });
-        view.terminal.options.disableStdin = false;
-        view.terminal.options.cursorBlink = true;
+        renderer.terminal.options.disableStdin = false;
+        renderer.terminal.options.cursorBlink = true;
         setStatus(view, "Local session");
-        if (active === view) view.terminal.focus();
+        if (active === view) renderer.terminal.focus();
         connected = true;
       }
     }
   } catch (error) {
     if (view.id === id) {
       view.replaying = false;
-      view.terminal.options.disableStdin = true;
+      renderer.terminal.options.disableStdin = true;
       const current = await invoke<SessionInfo[]>("begin_workspace").catch(() => null);
       if (view.id !== id) return;
       if (current && !current.some(info => info.id === id)) markStopped(view, id);
@@ -600,7 +637,8 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
 }
 
 function connectInput(view: SessionView, id: string) {
-  const { terminal } = view;
+  const terminal = view.renderer?.terminal;
+  if (!terminal) return;
   let pending = "";
   let writing = false;
   view.inputListener?.dispose();
@@ -632,7 +670,8 @@ function connectInput(view: SessionView, id: string) {
 
 
 function connectResize(view: SessionView, id: string, initial: {cols: number, rows: number}) {
-  const { terminal } = view;
+  const terminal = view.renderer?.terminal;
+  if (!terminal) return;
   let resizing = false;
   let resized = initial;
   const resize = async () => {
@@ -697,12 +736,13 @@ function mountRoom(room: Room, info?: SessionInfo, fresh = false) {
 }
 
 function attachHost(view: SessionView, info: SessionInfo, fresh: boolean) {
+  disposeRenderer(view);
+  view.renderer = mountTerminal(view.terminalHost);
   view.id = info.id;
-  view.terminal.reset();
   setStatus(view, "Connecting…");
   updateRoomControls(view);
   connectInput(view, info.id);
-  if (fresh) view.terminal.options.disableStdin = false;
+  if (fresh) view.renderer.terminal.options.disableStdin = false;
   void receive(view, info.id, fresh);
 }
 
@@ -732,7 +772,7 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
   let info: SessionInfo | undefined;
   try {
     info = await invoke<SessionInfo>("open_session", {
-      cols: initial?.terminal.cols ?? 80, rows: initial?.terminal.rows ?? 24,
+      cols: initial?.renderer?.terminal.cols ?? 80, rows: initial?.renderer?.terminal.rows ?? 24,
       ...(cwd === undefined ? {} : { cwd }),
       ...(claudeId ? { claudeId } : {}),
     });
@@ -824,7 +864,7 @@ async function enableFinderDrop() {
     projectDialog.classList.toggle("finder-drop-target", Boolean(inFolderDialog && payload.type !== "drop"));
     const view = position !== undefined && !document.querySelector("dialog[open]")
       && (findBar.hidden || !isInsideDropPane(position, findBar.getBoundingClientRect()))
-      ? visibleViews().find(item => item.id !== undefined && !item.replaying && !item.terminal.options.disableStdin
+      ? visibleViews().find(item => item.id !== undefined && !item.replaying && item.renderer && !item.renderer.terminal.options.disableStdin
         && isInsideDropPane(position, item.pane.getBoundingClientRect()))
       : undefined;
     for (const item of views) {
@@ -846,7 +886,7 @@ async function enableFinderDrop() {
       return;
     }
     select(view);
-    view.terminal.paste(text);
+    view.renderer?.terminal.paste(text);
   });
 }
 
@@ -876,9 +916,9 @@ async function startDesktop() {
         if (event.shiftKey && key === "o") showProjectDialog();
         else if (event.shiftKey) return;
         else if (key === "d" && active?.id) void toggleSplit();
-        else if (key === "f" && active) showFind();
+        else if (key === "f" && active?.renderer) showFind();
         else if (key === "t" && !add.disabled && !splitting) void openSession();
-        else if (key === "k" && active && findBar.hidden && active.pane.contains(document.activeElement)) active.terminal.clear();
+        else if (key === "k" && active?.renderer && findBar.hidden && active.pane.contains(document.activeElement)) active.renderer.terminal.clear();
         else return;
         event.preventDefault();
         event.stopPropagation();
@@ -935,7 +975,8 @@ if (isTauri()) {
   void startDesktop();
 } else {
   const preview = createView("Preview");
+  preview.renderer = mountTerminal(preview.terminalHost);
   select(preview);
   setStatus(preview, "Read-only preview");
-  preview.terminal.writeln("Open Terminal Workbench on Windows or macOS to start a local session.");
+  preview.renderer.terminal.writeln("Open Terminal Workbench on Windows or macOS to start a local session.");
 }
