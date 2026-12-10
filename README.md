@@ -54,19 +54,19 @@ local build-and-install, not an in-app signed auto-updater.
 - Drag files or folders from Finder over the terminal. The active pane is
   highlighted; dropping inserts quoted paths at the cursor without pressing Return
   or changing directories. Drop multiple items to insert separate shell arguments.
-- The Mac CLI palette is the macOS default. Use the theme button to switch to VS
-  Code colors; the app remembers your choice. Claude CLI still renders its own
+- The Mac CLI palette is the macOS default. Existing saved palette choices are
+  preserved. Claude CLI still renders its own
   interface and colors over the terminal.
 - Use Cmd+F to find terminal output (Enter/Shift+Enter to move, Escape to close),
   Cmd+T for a new session, and Cmd+K to clear the terminal's scrollback view.
-  Ctrl+C remains a shell interrupt. The sidebar magnifier searches archived
+  Ctrl+C remains a shell interrupt. The sidebar magnifier searches active and archived
   session names, not terminal output.
-- Use **Folder** (Cmd+Shift+O) to start a terminal in an existing absolute
+- Use **Cmd+Shift+O** to start a terminal in an existing absolute
   folder. Enter the raw path, or drop the folder onto the dialog, then click Open.
-- Use **Split** (Cmd+D) to open a second independent terminal. It starts at the
+- Use **Cmd+D** to open a second independent terminal. It starts at the
   original zsh process’s current directory when the keeper can read it; an
   older keeper falls back to the saved starting folder if available, otherwise
-  HOME. Click either pane to focus it. **Unsplit** keeps both sessions running.
+  HOME. Click either pane to focus it. Press Cmd+D again to unsplit and keep both sessions running.
   The split is restored when both sessions are still alive after reopening.
 - Run `npm test` on Node 22.12+ for the path formatting tests. On macOS also test
   real Finder drops on Retina, standard clipboard behavior, and Claude CLI.

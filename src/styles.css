@@ -54,9 +54,8 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 #archive-results small { flex-shrink: 0; color: #aaa; }
 #archive-message { margin: 8px 0 0; color: #bbb; }
 #archive-message:empty { display: none; }
-.terminal-tools { display: flex; gap: 6px; flex-shrink: 0; margin-left: auto; }
-.terminal-tools button, .terminal-find-bar button { border-radius: 3px; padding: 3px 7px; }
-.terminal-tools button:hover, .terminal-find-bar button:hover { background: #404040; }
+.terminal-find-bar button { border-radius: 3px; padding: 3px 7px; }
+.terminal-find-bar button:hover { background: #404040; }
 .terminal-find-bar { position: absolute; top: 6px; right: 9px; z-index: 3; display: flex; gap: 3px; align-items: center; max-width: calc(100% - 18px); background: #292929; border: 1px solid #515151; border-radius: 4px; padding: 4px; }
 .terminal-find-bar input { font: inherit; color: inherit; background: #202020; border: 1px solid #656565; min-width: 0; padding: 4px; }
 #terminal-find-status { font-size: 11px; white-space: nowrap; }

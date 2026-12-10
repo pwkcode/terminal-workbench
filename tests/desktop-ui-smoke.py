@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright, expect
 MOCK = r"""(() => {
   const callbacks = new Map(), listeners = new Map();
   const live = new Map(JSON.parse(sessionStorage.getItem("mock-live") ?? "[]"));
+  const rooms = JSON.parse(sessionStorage.getItem("mock-rooms") ?? "[]");
   const remember = () => sessionStorage.setItem("mock-live", JSON.stringify([...live]));
   let seq = 0, sessions = Math.max(0, ...[...live.values()].map(info => info.number));
   window.writes = []; window.starts = []; window.closedSessions = [];
@@ -19,6 +20,14 @@ MOCK = r"""(() => {
       if (cmd === "plugin:event|listen") { listeners.set(a.event, a.handler); return seq; }
       if (cmd === "shell_name") return "zsh";
       if (cmd === "begin_workspace") return [...live.values()];
+      if (cmd === "list_rooms") return {rooms, skipped_ids: [], unreadable_count: 0};
+      if (cmd === "save_room") {
+        const index = rooms.findIndex(room => room.id === a.room.id);
+        if (index < 0) rooms.push(a.room);
+        else rooms[index] = a.room;
+        sessionStorage.setItem("mock-rooms", JSON.stringify(rooms));
+        return;
+      }
       if (cmd === "session_cwd") return "/tmp/งาน โปรเจกต์/sub";
       if (cmd === "open_session") {
         window.starts.push(a);
@@ -54,7 +63,10 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(os.environ.get("WORKBENCH_URL", "http://localhost:1420"))
     expect(page.locator(".mode")).to_have_text("Local session")
-    expect(page.locator("#terminal-theme")).to_have_text("Mac CLI")
+    expect(page.locator(".bar button")).to_have_count(0)
+    expect(page.locator("html")).to_have_class("mac-cli")
+    expect(page.get_by_role("button", name="Find sessions")).to_be_enabled()
+    expect(page.get_by_role("button", name="New session")).to_be_enabled()
     page.wait_for_function("() => { try { drag('leave',0,0,[]); return true; } catch { return false; } }")
     page.keyboard.press("Meta+Shift+o")
     path = page.locator("#project-path")
@@ -123,12 +135,14 @@ with sync_playwright() as playwright:
     expect(page.locator(".session-row")).to_have_count(3)
     page.keyboard.press("Meta+t")
     expect(page.locator(".profile")).to_have_text("zsh 4")
-    page.locator(".session-row.active .close-session").click()
-    expect(page.locator(".profile")).to_have_text("zsh 3")
+    page.get_by_role("button", name="Actions for zsh 4", exact=True).click()
+    page.get_by_role("menuitem", name="Stop Shell", exact=True).click()
+    expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()
     assert page.evaluate("closedSessions") == ["session-4"]
-    page.locator("#terminal-theme").click()
-    expect(page.locator("#terminal-theme")).to_have_text("VS Code")
+    page.evaluate("localStorage.setItem('terminal-workbench.theme','vs-code')")
     page.reload()
-    expect(page.locator("#terminal-theme")).to_have_text("VS Code")
+    expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()
+    expect(page.locator("html")).not_to_have_class("mac-cli")
+    expect(page.locator(".bar button")).to_have_count(0)
     assert not errors, errors
-    print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, and palette persistence")
+    print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, toolbar removal, and preservation of saved palette")

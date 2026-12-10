@@ -16,16 +16,12 @@ const profile = document.querySelector<HTMLElement>(".profile")!;
 const list = document.querySelector<HTMLUListElement>("#session-list")!;
 const template = document.querySelector<HTMLTemplateElement>("#session-row")!;
 const add = document.querySelector<HTMLButtonElement>("#new-session")!;
-const projectButton = document.querySelector<HTMLButtonElement>("#open-project")!;
-const splitButton = document.querySelector<HTMLButtonElement>("#split-terminal")!;
 const projectDialog = document.querySelector<HTMLDialogElement>("#project-dialog")!;
 const projectForm = document.querySelector<HTMLFormElement>("#project-form")!;
 const projectPath = document.querySelector<HTMLInputElement>("#project-path")!;
 const projectError = document.querySelector<HTMLElement>("#project-error")!;
 const projectCancel = document.querySelector<HTMLButtonElement>("#cancel-project")!;
 const projectSubmit = document.querySelector<HTMLButtonElement>("#submit-project")!;
-const themeButton = document.querySelector<HTMLButtonElement>("#terminal-theme")!;
-const findButton = document.querySelector<HTMLButtonElement>("#terminal-find")!;
 const findBar = document.querySelector<HTMLElement>(".terminal-find-bar")!;
 const findQuery = document.querySelector<HTMLInputElement>("#terminal-query")!;
 const findStatus = document.querySelector<HTMLElement>("#terminal-find-status")!;
@@ -287,7 +283,6 @@ function currentTheme() { return macPalette ? macTheme : vscodeTheme; }
 
 function applyTheme() {
   document.documentElement.classList.toggle("mac-cli", macPalette);
-  themeButton.textContent = macPalette ? "Mac CLI" : "VS Code";
   for (const view of views) if (view.renderer) view.renderer.terminal.options.theme = currentTheme();
 }
 
@@ -323,7 +318,6 @@ function findOutput(previous = false, incremental = false) {
   findStatus.textContent = found ? "" : "No matches";
 }
 
-findButton.onclick = showFind;
 findQuery.addEventListener("input", () => findOutput(false, true));
 findBar.addEventListener("keydown", event => {
   if (event.key === "Escape") { event.preventDefault(); closeFind(true); }
@@ -335,12 +329,6 @@ findBar.addEventListener("keydown", event => {
 document.querySelector<HTMLButtonElement>("#find-next")!.onclick = () => findOutput();
 document.querySelector<HTMLButtonElement>("#find-previous")!.onclick = () => findOutput(true);
 document.querySelector<HTMLButtonElement>("#close-terminal-find")!.onclick = () => closeFind(true);
-themeButton.onclick = () => {
-  macPalette = !macPalette;
-  localStorage.setItem(themeKey, macPalette ? "mac-cli" : "vs-code");
-  applyTheme();
-};
-
 function mountTerminal(host: HTMLElement) {
   const terminal = new Terminal({
     disableStdin: true,
@@ -407,12 +395,6 @@ function renderLayout() {
     else view.select.removeAttribute("aria-current");
   }
   for (const view of visible) view.renderer?.fit.fit();
-  splitButton.disabled = !active?.id || opening || splitting;
-  splitButton.textContent = visible.length === 2 ? "Unsplit" : "Split";
-  splitButton.title = visible.length === 2
-    ? "Show only the focused pane; keep both sessions running (⌘D)"
-    : "Open another terminal alongside this one (⌘D)";
-  projectButton.disabled = opening || splitting;
 }
 
 function select(view: SessionView, focus = true) {
@@ -421,7 +403,6 @@ function select(view: SessionView, focus = true) {
     closeFind();
     dropStoppedRenderer(active);
   }
-  findButton.disabled = !view.renderer;
   active = view;
   empty.hidden = true;
   renderLayout();
@@ -564,7 +545,6 @@ function selectNeighbor(index: number) {
   const next = views.slice(index).find(item => !item.row.hidden) ?? views.slice(0, index).reverse().find(item => !item.row.hidden);
   if (next) select(next);
   else {
-    findButton.disabled = true;
     renderLayout();
     profile.textContent = "";
     status.textContent = "No active session";
@@ -818,7 +798,6 @@ function showProjectDialog() {
   projectDialog.showModal();
   projectPath.focus();
 }
-projectButton.onclick = showProjectDialog;
 projectCancel.onclick = () => projectDialog.close();
 projectDialog.addEventListener("cancel", event => { if (opening) event.preventDefault(); });
 projectForm.onsubmit = event => {
@@ -852,7 +831,6 @@ async function toggleSplit() {
     renderLayout();
   }
 }
-splitButton.onclick = () => void toggleSplit();
 
 async function enableFinderDrop() {
   await getCurrentWebview().onDragDropEvent(({payload}) => {
@@ -901,10 +879,8 @@ async function startDesktop() {
     const sessions = found ?? [];
     shell = name;
     macPalette = (localStorage.getItem(themeKey) ?? (name === "zsh" ? "mac-cli" : "vs-code")) === "mac-cli";
-    themeButton.hidden = false;
     applyTheme();
     if (name === "zsh") {
-      projectButton.hidden = splitButton.hidden = false;
       // Restore split IDs only after the keeper has listed the current sessions.
       const live = new Set(sessions.map(info => info.id));
       splitPairs = splitPairs.filter(pair => pair.every(id => live.has(id)));
