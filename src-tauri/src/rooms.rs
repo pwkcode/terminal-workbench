@@ -46,7 +46,7 @@ pub struct RoomScan {
     pub unreadable_count: usize,
 }
 
-fn read_record(path: &Path, id: Uuid) -> io::Result<Room> {
+pub(crate) fn read_record(path: &Path, id: Uuid) -> io::Result<Room> {
     if !fs::symlink_metadata(path)?.file_type().is_file() {
         return Err(invalid());
     }

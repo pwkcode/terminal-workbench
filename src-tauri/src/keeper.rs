@@ -453,10 +453,11 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
     };
     let alive = record(&launch.root, id, "alive");
     let manifest = record(&launch.root, id, "json");
+    let state = crate::prompt::file(&launch.root, id);
     #[cfg(target_os = "macos")]
-    let shell = Session::open_with_claude(launch.cols, launch.rows, launch.cwd.as_deref(), launch.claude_id)?;
+    let shell = Session::open_with_claude(launch.cols, launch.rows, launch.cwd.as_deref(), launch.claude_id, Some(&state))?;
     #[cfg(windows)]
-    let shell = Session::open(launch.cols, launch.rows)?;
+    let shell = Session::open_in(launch.cols, launch.rows, launch.cwd.as_deref(), Some(&state))?;
     let session = Arc::new(shell);
     let lock = File::create_new(&alive)?;
     lock.lock()?;
@@ -555,6 +556,62 @@ pub fn run_host() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn twenty_shells_report_independent_prompt_directories() {
+        let root = std::env::temp_dir().join(format!("tw-many-{}", Uuid::new_v4()));
+        prepare(&root).unwrap();
+        #[cfg(target_os = "macos")]
+        let root = root.canonicalize().unwrap();
+        let mut tasks = Vec::new();
+        let start = std::time::Instant::now();
+        for number in 1..=20 {
+            let dir = root.join(format!("project {number}"));
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            tasks.push(tokio::spawn(serve(
+                Launch { root: root.clone(), number, cols: 110, rows: 24, cwd: Some(dir), claude_id: None },
+                io::sink(),
+            )));
+        }
+        let ready = tokio::time::timeout(Duration::from_secs(90), async {
+            loop {
+                let hosts = list(&root).unwrap();
+                if hosts.len() == 20 && hosts.iter().all(|h|
+                    crate::prompt::directory(&root, h.info.id) == h.info.start_dir
+                ) {
+                    break hosts;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }).await.expect("20 prompts");
+        eprintln!("20 shells ready in {:?}", start.elapsed());
+        let sent = std::time::Instant::now();
+        for host in &ready {
+            call(host, Operation::Write("cd sub\r".into())).await.unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if ready.iter().all(|h|
+                    crate::prompt::directory(&root, h.info.id) ==
+                        Some(h.info.start_dir.as_ref().unwrap().join("sub"))
+                ) { break; }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }).await.expect("20 distinct updated working directories");
+        eprintln!("20 cd commands returned to prompt in {:?}", sent.elapsed());
+        for host in &ready {
+            call(host, Operation::Close).await.unwrap();
+        }
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        assert!(list(&root).unwrap().is_empty());
+        for host in &ready {
+            let saved = crate::prompt::directory(&root, host.info.id).unwrap();
+            assert_eq!(saved, host.info.start_dir.as_ref().unwrap().join("sub"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn original_session_record_remains_readable() {
         let id = Uuid::new_v4();
@@ -649,6 +706,7 @@ mod tests {
         call(&restored, Operation::Close).await.unwrap();
         host.await.unwrap().unwrap();
         assert!(list(&root).unwrap().is_empty());
+        let _ = fs::remove_file(crate::prompt::file(&root, original_id));
         fs::remove_dir(&root).unwrap();
         result.expect("Output from the disconnected shell");
     }

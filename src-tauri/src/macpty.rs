@@ -80,15 +80,16 @@ exec /bin/zsh -il"#;
 pub struct Session {
     master: File,
     child: Mutex<Option<Child>>,
+    _startup: Option<crate::prompt::Startup>,
 }
 
 impl Session {
     #[cfg(test)]
     pub fn open(cols: u16, rows: u16, cwd: Option<&Path>) -> io::Result<Self> {
-        Self::open_with_claude(cols, rows, cwd, None)
+        Self::open_with_claude(cols, rows, cwd, None, None)
     }
 
-    pub fn open_with_claude(cols: u16, rows: u16, cwd: Option<&Path>, claude_id: Option<uuid::Uuid>) -> io::Result<Self> {
+    pub fn open_with_claude(cols: u16, rows: u16, cwd: Option<&Path>, claude_id: Option<uuid::Uuid>, state: Option<&Path>) -> io::Result<Self> {
         let mut size = dimensions(cols, rows)?;
         let (mut master, mut slave) = (-1, -1);
         syscall(unsafe {
@@ -104,6 +105,10 @@ impl Session {
             libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK)
         })?;
         let mut cmd = Command::new("/bin/zsh");
+        let startup = state.map(crate::prompt::Startup::prepare).transpose()?;
+        if let Some(config) = &startup {
+            config.configure(&mut cmd);
+        }
         cmd.arg("-il");
         if let Some(id) = claude_id {
             // Fixed program/flags, with parsed UUID passed as an argument.
@@ -134,6 +139,7 @@ impl Session {
         Ok(Self {
             master,
             child: Mutex::new(Some(cmd.spawn()?)),
+            _startup: startup,
         })
     }
 

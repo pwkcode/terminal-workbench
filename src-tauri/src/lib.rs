@@ -2,6 +2,8 @@
 mod conpty;
 #[cfg(any(windows, target_os = "macos"))]
 mod keeper;
+#[cfg(any(windows, target_os = "macos"))]
+mod prompt;
 #[cfg(any(windows, target_os = "macos", test))]
 mod rooms;
 #[cfg(target_os = "macos")]
@@ -11,6 +13,7 @@ mod macpty;
 mod desktop {
     use super::keeper::{self, Endpoint, Info, Operation};
     use super::rooms::{self, Room};
+    use super::prompt;
     use std::{collections::HashMap, io, path::PathBuf, sync::Mutex};
     use tauri::{AppHandle, Manager};
     use uuid::Uuid;
@@ -38,7 +41,16 @@ mod desktop {
     #[tauri::command]
     async fn save_room(app: AppHandle, room: Room) -> Result<(), String> {
         let dir = room_root(&app)?;
-        worker(move || rooms::save(&dir, &room)).await
+        let root = root(&app)?;
+        worker(move || {
+            let path = dir.join(format!("{}.json", room.id));
+            let previous = rooms::read_record(&path, room.id).ok().and_then(|old| old.host_id);
+            rooms::save(&dir, &room)?;
+            if let Some(id) = previous.filter(|id| room.deleted || Some(*id) != room.host_id) {
+                let _ = std::fs::remove_file(prompt::file(&root, id));
+            }
+            Ok(())
+        }).await
     }
     async fn worker<T: Send + 'static>(
         work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -81,10 +93,9 @@ mod desktop {
     }
     fn checked_start_dir(cwd: Option<String>) -> io::Result<Option<PathBuf>> {
         let Some(cwd) = cwd else { return Ok(None) };
-        if cfg!(windows) {
-            return Err(io::Error::other(
-                "Project directories are currently supported on macOS only",
-            ));
+        #[cfg(windows)]
+        if cwd.starts_with(r"\\") || cwd.starts_with("//") {
+            return Err(io::Error::other("Choose a local folder"));
         }
         if cwd.len() > 4096 || cwd.contains('\0') {
             return Err(io::Error::new(
@@ -114,10 +125,17 @@ mod desktop {
         rows: u16,
         cwd: Option<String>,
         claude_id: Option<Uuid>,
+        restore_host: Option<Uuid>,
     ) -> Result<Info, String> {
         let root = root(&app)?;
         let entry = worker(move || {
-            let cwd = checked_start_dir(cwd)?;
+            let cwd = match (restore_host, claude_id) {
+                // A normal reopen can fall back to the original folder or the
+                // shell default. A linked conversation requires its exact cwd.
+                (Some(id), None) => prompt::directory(&root, id)
+                    .or_else(|| checked_start_dir(cwd).ok().flatten()),
+                _ => checked_start_dir(cwd)?,
+            };
             if claude_id.is_some() && (cwd.is_none() || !cfg!(target_os = "macos")) {
                 return Err(io::Error::other("Claude resume requires a macOS project folder"));
             }
@@ -150,13 +168,32 @@ mod desktop {
                 keeper::call(&endpoint, Operation::CurrentDir),
             )
             .await
+                && let Ok(Some(dir)) = serde_json::from_slice::<Option<PathBuf>>(&bytes)
             {
-                if let Ok(Some(dir)) = serde_json::from_slice::<Option<PathBuf>>(&bytes) {
-                    return Ok(Some(dir));
-                }
+                return Ok(Some(dir));
             }
         }
-        Ok(endpoint.info.start_dir)
+        let root = root(&app)?;
+        worker(move || Ok(prompt::directory(&root, id).or(endpoint.info.start_dir))).await
+    }
+    #[tauri::command]
+    async fn prompt_time(app: AppHandle, id: Uuid) -> Result<Option<u64>, String> {
+        let root = root(&app)?;
+        worker(move || Ok(prompt::time(&root, id))).await
+    }
+    #[tauri::command]
+    fn open_releases() -> Result<(), String> {
+        // Fixed destination, no caller-controlled command or URL.
+        #[cfg(windows)]
+        let program = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?)
+            .join("explorer.exe");
+        #[cfg(target_os = "macos")]
+        let program = "/usr/bin/open";
+        let mut child = std::process::Command::new(program)
+            .arg("https://github.com/pwkcode/terminal-workbench/releases")
+            .spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        Ok(())
     }
     #[tauri::command]
     async fn read_session(
@@ -221,6 +258,8 @@ mod desktop {
                 begin_workspace,
                 open_session,
                 session_cwd,
+                prompt_time,
+                open_releases,
                 read_session,
                 write_session,
                 resize_session,

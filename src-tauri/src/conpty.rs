@@ -1,9 +1,9 @@
-use std::ffi::{OsStr, c_void};
+use std::ffi::c_void;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::mem::{size_of, size_of_val};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -68,13 +68,26 @@ fn create_job() -> io::Result<OwnedHandle> {
 
 // The job and pseudoconsole are assigned atomically at process creation, before
 // PowerShell can start a child. The unnamed job handle stays in this process.
-fn spawn_shell(console: &Console, job: &OwnedHandle) -> io::Result<OwnedHandle> {
+fn spawn_shell(console: &Console, job: &OwnedHandle, cwd: Option<&Path>, state: Option<&Path>) -> io::Result<OwnedHandle> {
     let root =
         std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("Missing SystemRoot"))?;
     let exe = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-    let mut command: Vec<u16> = OsStr::new("powershell.exe -NoLogo -NoProfile")
-        .encode_wide()
+    let directory = cwd.map(|p| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
+    let mut args = String::from("powershell.exe -NoLogo -NoProfile");
+    if let Some(path) = state {
+        // Only the app-owned UUID file appears in this literal. The working
+        // directory is passed to CreateProcessW separately and never evaluated.
+        let path = path.to_str().ok_or_else(|| io::Error::other("Invalid data path"))?;
+        args.push_str(" -NoExit -Command \"$global:twbOriginalPrompt = $function:prompt; function global:prompt { \
+            $label = & $global:twbOriginalPrompt; \
+            try { [IO.File]::WriteAllText('");
+        args.push_str(&path.replace('\'', "''"));
+        args.push_str("', $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath) } catch {}; \
+            $label }\"");
+    }
+    let mut command: Vec<u16> = args
+        .encode_utf16()
         .chain([0])
         .collect();
     let mut bytes = 0;
@@ -128,7 +141,7 @@ fn spawn_shell(console: &Console, job: &OwnedHandle) -> io::Result<OwnedHandle> 
             0,
             EXTENDED_STARTUPINFO_PRESENT,
             null(),
-            null(),
+            directory.as_ref().map_or(null(), |value| value.as_ptr()),
             &startup.StartupInfo,
             &mut info,
         ))?;
@@ -153,7 +166,12 @@ pub struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn open(cols: u16, rows: u16) -> io::Result<Self> {
+        Self::open_in(cols, rows, None, None)
+    }
+
+    pub fn open_in(cols: u16, rows: u16, cwd: Option<&Path>, state: Option<&Path>) -> io::Result<Self> {
         let dimensions = size(cols, rows)?;
         let job = create_job()?;
         let (input_read, input) = io::pipe()?;
@@ -169,7 +187,7 @@ impl Session {
             )
         })?;
         let console = Console(handle);
-        let process = spawn_shell(&console, &job)?;
+        let process = spawn_shell(&console, &job, cwd, state)?;
         drop((input_read, output_write));
         let lifetime = Arc::new(Lifetime {
             job: Mutex::new(Some(job)),
