@@ -8,7 +8,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { type Room, type SessionInfo, savedName, isArchived, editSession, forgetStyle, sessionStyle, type SessionStyle, setupSessionSearch } from "./session-library";
-import { arrange, markOutput, reveal } from "./sidebar";
+import { setupAbout, watchCommand, announce } from "./about";
+import { arrange, markOutput, reveal, setupOrdering } from "./sidebar";
 
 const host = document.querySelector<HTMLElement>("#terminal")!;
 const status = document.querySelector<HTMLElement>(".mode")!;
@@ -32,6 +33,7 @@ interface SessionView {
   label: string;
   style: SessionStyle;
   wake?: () => void;
+  cancelNotice?: () => void;
   pane: HTMLElement;
   row: HTMLElement;
   select: HTMLButtonElement;
@@ -508,6 +510,7 @@ function createView(label: string, style: SessionStyle = { group: "", pinned: fa
 }
 
 function disposeRenderer(view: SessionView) {
+  view.cancelNotice?.();
   view.inputListener?.dispose();
   view.resizeListener?.dispose();
   view.wake?.();
@@ -524,6 +527,7 @@ function dropStoppedRenderer(view: SessionView | undefined) {
 function markStopped(view: SessionView, id: string) {
   if (view.id !== id) return;
   view.wake?.();
+  view.cancelNotice?.();
   view.id = undefined;
   view.replaying = false;
   view.cancelWrite?.();
@@ -685,6 +689,13 @@ function connectInput(view: SessionView, id: string) {
       setStatus(view, "Input buffer full. Send a smaller paste.");
       return;
     }
+    if (data.includes("\r") && !terminal.options.disableStdin) {
+      view.cancelNotice?.();
+      view.cancelNotice = watchCommand(id, () => {
+        if (view.id !== id || (!view.pane.inert && document.hasFocus())) return;
+        announce(view.label, () => { if (views.includes(view)) select(view); });
+      });
+    }
     pending += data;
     if (writing) return;
     writing = true;
@@ -824,10 +835,13 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
       cols: initial?.renderer?.terminal.cols ?? 80, rows: initial?.renderer?.terminal.rows ?? 24,
       ...(cwd === undefined ? {} : { cwd }),
       ...(claudeId ? { claudeId } : {}),
+      ...(reopening?.room?.host_id && !claudeId ? { restoreHost: reopening.room.host_id } : {}),
     });
     let view: SessionView;
     if (reopening) {
-      await saveRoom(reopening, { host_id: info.id });
+      await saveRoom(reopening, { host_id: info.id,
+        ...(reopening.room?.claude_id ? {} : { cwd: info.start_dir ?? null }),
+      });
       attachHost(reopening, info, true);
       view = reopening;
     } else {
@@ -1002,6 +1016,8 @@ async function startDesktop() {
       } catch { importErrors++; }
     }
     showStorageWarning();
+    setupAbout();
+    setupOrdering(views);
     arrange(views);
     document.querySelector<HTMLElement>("#text-size")!.hidden = false;
     setupSessionSearch(shell, () => views.flatMap(view =>

@@ -27,6 +27,7 @@
         <div class="empty" hidden><span>No sessions in sidebar</span><button id="open-empty">Open terminal</button></div>
       </div>
       <footer><span class="mode" role="status">Read-only preview</span>
+        <button type="button" id="about" hidden aria-label="About Terminal Workbench" title="About and updates"></button>
         <div id="text-size" hidden role="group" aria-label="Terminal text size">
           <button id="smaller" title="Decrease font size" aria-label="Decrease font size">−</button>
           <button id="reset-size" title="Reset font size" aria-label="Reset font size">14px</button>
@@ -35,6 +36,16 @@
       </footer>
     </section>
   </main>
+  <button id="command-finished" type="button" hidden aria-live="polite"></button>
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">Terminal Workbench</h2>
+    <p id="build-version"></p>
+    <label><input type="checkbox" id="notify-commands" /> Notify in the app when a background command finishes after 5 seconds</label>
+    <p id="update-status" role="status">Updates are checked only on request.</p>
+    <button id="check-updates" type="button">Check for updates</button>
+    <button id="open-releases" type="button">GitHub Releases ↗</button>
+    <form method="dialog" class="dialog-actions"><button class="primary">Close</button></form>
+  </dialog>
   <template id="session-row"><li class="session-row">
     <button class="select-session">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2m4 0h3"/></svg>

@@ -30,6 +30,31 @@ to start a fresh process.
 | Split or unsplit | Ctrl+Shift+D | Cmd+D |
 | Find in terminal output | Ctrl+Shift+F | Cmd+F |
 
+### Version 0.2.2 on the development branch
+
+Click the version in the footer to open **About**. **Check for updates** asks
+GitHub for the latest stable release only when clicked. **GitHub Releases**
+opens the project releases page, including previews. Updates are manual.
+
+Drag a session within its group or focus the row and use Alt+Up or Alt+Down.
+The order is saved on this device. Pinned sessions have their own order.
+
+New PowerShell and zsh hosts record their current filesystem directory in a
+per-host file under the app's local data folder when the prompt returns. A
+normal **Reopen Shell** uses that directory if it still exists, then the
+original folder or the shell default. **Resume Conversation** keeps the exact
+linked project. Earlier hosts need a fresh shell to enable these features.
+
+About also offers an optional in-app completion notice. Leave the app open
+and switch away from the session after pressing Enter. A notice appears on
+return to the prompt after at least five seconds. The app checks the prompt
+timestamp while waiting and never uses terminal text to run commands. Custom
+prompts that replace the hooks can prevent tracking. Archived sessions and
+commands running inside a nested interactive program have no separate alerts.
+
+The ZIP in the repository root is the previous 0.2.1 test build. Build this
+branch from source to try 0.2.2.
+
 ## Run on macOS
 
 For the prepared macOS 13+ build, copy
