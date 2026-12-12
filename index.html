@@ -26,7 +26,13 @@
         </div>
         <div class="empty" hidden><span>No sessions in sidebar</span><button id="open-empty">Open terminal</button></div>
       </div>
-      <footer class="mode" role="status">Read-only preview</footer>
+      <footer><span class="mode" role="status">Read-only preview</span>
+        <div id="text-size" hidden role="group" aria-label="Terminal text size">
+          <button id="smaller" title="Decrease font size" aria-label="Decrease font size">−</button>
+          <button id="reset-size" title="Reset font size" aria-label="Reset font size">14px</button>
+          <button id="larger" title="Increase font size" aria-label="Increase font size">+</button>
+        </div>
+      </footer>
     </section>
   </main>
   <template id="session-row"><li class="session-row">
@@ -57,8 +63,14 @@
   </dialog>
   <dialog id="rename-dialog" aria-labelledby="rename-title">
     <form id="rename-form">
-      <h2 id="rename-title"><label for="session-name">Rename session</label></h2>
+      <h2 id="rename-title">Edit session</h2>
+      <label for="session-name">Name</label>
       <input id="session-name" maxlength="80" required autocomplete="off" autofocus />
+      <label for="session-group">Group</label>
+      <input id="session-group" list="session-groups" maxlength="48" placeholder="Ungrouped" autocomplete="off" />
+      <datalist id="session-groups"></datalist>
+      <fieldset id="session-color"><legend>Icon color</legend></fieldset>
+      <label class="pin-label"><input id="session-pin" type="checkbox" /> Pin to top</label>
       <div class="dialog-actions">
         <button type="button" id="cancel-rename">Cancel</button><button type="submit" class="primary">Save</button>
       </div>

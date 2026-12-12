@@ -9,18 +9,26 @@ Use **+** in the left sidebar to open another shell. Select a row to switch
 sessions. Each keeps its own working directory, running commands and scrollback.
 Quit the app or close its window to leave those shells running. Opening the app
 again under the same OS login restores the sidebar and the selected session.
-Use the pencil beside a session to rename it. The archive box removes the row
-from the sidebar and leaves its shell running. Open the magnifying glass beside
-**Sessions**, search by the custom name or original shell label, and select a
-result to return it to the sidebar. An empty search lists all live archived
-sessions. The app remembers names and archive status when reopened.
+Use **⋮ → Rename…** to change a room's name, group, icon color or pin.
+Pinned rooms appear at the top. Unpinning returns them to their group.
+Click a group heading to collapse it. A blue dot indicates new output in a
+background session. Use the footer controls to adjust text size or click the
+size to reset it to 14 px.
 
-Commands can finish while the window is closed. Use **×** on a row to terminate
-that session and its jobs. Typing `exit` ends the shell and leaves its final
-output visible in the current window until you close the row.
+**⋮ → Archive** hides the room and leaves its shell running. Open the sidebar
+magnifier and select **Archived** to search by room name or original shell
+label. Selecting a result restores it. **Stop Shell** ends the session and
+its jobs. The room remains available until you choose **Delete Room…**.
 
 Live sessions last until the shell or its host process exits. Signing out of the
-OS or restarting the computer ends them. Open new sessions in this version to use persistence.
+OS or restarting the computer ends them. Use **Reopen Shell** in a saved room
+to start a fresh process.
+
+| Action | Windows | macOS |
+| --- | --- | --- |
+| New session | Ctrl+Shift+T | Cmd+T |
+| Split or unsplit | Ctrl+Shift+D | Cmd+D |
+| Find in terminal output | Ctrl+Shift+F | Cmd+F |
 
 ## Run on macOS
 
@@ -144,6 +152,23 @@ when available and falls back to Cascadia Mono or Consolas on Windows.
 [Dark Modern colors](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json)
 
 ## Windows checks
+
+### Local 0.2.1 build from macOS preview 0faa1a9
+
+The Windows WebView test split and unsplit two PowerShell sessions, archived
+both, quit the app and restored them after relaunch. It checked the original
+PID, shell variable, working directory, Thai name, icon color, group and font
+size. Stopping a shell and reopening its saved room preserved the room settings.
+The seven native tests and five JavaScript tests passed. For the POSIX quoting
+test on Windows, set `TEST_POSIX_SHELL` to the Git for Windows `bin\sh.exe`.
+
+With one test shell streaming output, 15 commands in another took 36–60 ms
+from dispatch to visible output (median 43 ms) on this Windows development
+machine. The busy shell stopped in 106 ms and the second shell remained usable.
+The macOS UI tests used simulated shell responses. Running zsh on a Mac
+remains a separate check.
+
+### Earlier checks
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --lib

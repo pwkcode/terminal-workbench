@@ -30,7 +30,7 @@ h1 { align-self: stretch; display: flex; align-items: center; border-bottom: 1px
 #terminal { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .terminal-pane { position: absolute; inset: 0; padding: 8px 12px; }
 .terminal-pane[inert] { visibility: hidden; }
-.mode { padding: 3px 12px; border-top: 1px solid #2b2b2b; color: #aaa; font-size: 12px; overflow-wrap: anywhere; }
+footer { display: flex; align-items: center; justify-content: space-between; padding: 0 9px 0 12px; min-height: 26px; border-top: 1px solid #2b2b2b; color: #aaa; font-size: 12px; overflow-wrap: anywhere; }
 .empty { height: 100%; display: grid; gap: 12px; place-content: center; justify-items: center; }
 #open-empty { background: #0078d4; color: #fff; padding: 6px 12px; border-radius: 3px; }
 @media (max-width: 460px) { .sidebar-header { padding: 0 5px 0 8px; } .session-row { padding-left: 4px; } .select-session { gap: 4px; } .terminal-pane { padding: 5px; } }
@@ -42,7 +42,7 @@ dialog { color: inherit; background: #252526; border: 1px solid #515151; border-
 dialog::backdrop { background: #0006; }
 dialog h2 { font-size: 14px; text-transform: none; letter-spacing: normal; }
 dialog header, .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-dialog input { margin: 12px 0 0; width: 100%; padding: 7px 9px; font: inherit; color: #eee; background: #303031; border: 1px solid #666; border-radius: 3px; }
+dialog input:not([type=checkbox], [type=radio]) { margin: 12px 0 0; width: 100%; padding: 7px 9px; font: inherit; color: #eee; background: #303031; border: 1px solid #666; border-radius: 3px; }
 dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 .dialog-actions { justify-content: flex-end; margin-top: 15px; }
 .dialog-actions button { padding: 5px 12px; background: #393939; border-radius: 3px; }
@@ -61,7 +61,7 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 #terminal-find-status { font-size: 11px; white-space: nowrap; }
 .mac-cli { color: #c7c7c5; background: #25261f; }
 .mac-cli .sidebar { background: #20211c; border-color: #3b3c34; }
-.mac-cli .bar, .mac-cli .mode { border-color: #3b3c34; }
+.mac-cli .bar, .mac-cli footer { border-color: #3b3c34; }
 .mac-cli h1, .mac-cli .session-row.active { border-color: #a0aaf0; }
 .mac-cli .session-row.active { background: #373832; }
 #terminal.has-split .left-pane { right: 50%; }
@@ -104,3 +104,26 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 .room-error:empty { display: none; }
 
 #room-storage-warning { margin: 0; padding: 6px 10px; color: #ffd291; overflow-wrap: anywhere; }
+
+.session-row.folded { display: none; }
+#text-size { display: flex; flex-shrink: 0; align-items: center; }
+#text-size button { min-width: 24px; height: 24px; padding: 0 4px; border-radius: 3px; }
+#text-size button:hover, .group-toggle:hover { background: #373737; color: #fff; }
+#rename-form > label { display: block; margin-top: 14px; }
+#rename-form > input:not([type=checkbox]) { margin-top: 5px; }
+#rename-form .pin-label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.pin-label input { margin: 0; accent-color: #0078d4; }
+#session-color { border: 0; padding: 0; margin: 14px 0 0; display: flex; gap: 6px; }
+#session-color legend { margin-bottom: 7px; padding: 0; }
+#session-color input { appearance: none; cursor: pointer; width: 24px; height: 24px; margin: 0; border-radius: 50%; border: 4px solid #252526; background: var(--icon-color, #ccc); }
+#session-color input:checked { box-shadow: 0 0 0 1px #fff; }
+#session-color input:focus-visible { outline-offset: 2px; }
+.select-session svg { color: var(--icon-color, currentColor); }
+.select-session { position: relative; }
+.select-session.unread::after { content: ""; position: absolute; left: 13px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: #54bcff; box-shadow: 0 0 0 2px #1f1f1f; }
+.group-toggle { width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px 10px; color: #bbb; font-size: 12px; font-weight: 600; text-align: left; }
+.group-toggle span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-toggle::before { content: ""; margin: 0 4px 0 2px; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg) translateY(-2px); flex-shrink: 0; }
+.group-toggle[aria-expanded=false]::before { transform: rotate(-45deg); }
+.group-toggle.unread::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #54bcff; flex-shrink: 0; }
+#session-list .group-child { padding-left: 18px; }

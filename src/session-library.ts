@@ -13,6 +13,7 @@ export interface SearchRoom { room: Room; running: boolean }
 
 
 const namePrefix = "terminal-workbench.name.";
+const stylePrefix = "terminal-workbench.style.";
 const archivePrefix = "terminal-workbench.archived.";
 const renameDialog = document.querySelector<HTMLDialogElement>("#rename-dialog")!;
 const renameForm = document.querySelector<HTMLFormElement>("#rename-form")!;
@@ -22,9 +23,44 @@ const query = document.querySelector<HTMLInputElement>("#archive-query")!;
 const results = document.querySelector<HTMLUListElement>("#archive-results")!;
 const message = document.querySelector<HTMLElement>("#archive-message")!;
 
+const groupInput = document.querySelector<HTMLInputElement>("#session-group")!;
+const pinInput = document.querySelector<HTMLInputElement>("#session-pin")!;
+const groupOptions = document.querySelector<HTMLDataListElement>("#session-groups")!;
+const colors = { Default: "", Blue: "#64b5ff", Green: "#77d6a4", Gold: "#f1c564", Coral: "#ff8c86", Purple: "#bf9bff" };
+const swatches = Object.entries(colors).map(([label, color]) => {
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "color";
+  radio.value = color;
+  radio.title = label;
+  radio.setAttribute("aria-label", label);
+  radio.style.setProperty("--icon-color", color);
+  document.querySelector("#session-color")!.append(radio);
+  return radio;
+});
+
+export interface SessionStyle { group: string; pinned: boolean; color: string }
+export function sessionStyle(id: string): SessionStyle {
+  const raw = localStorage.getItem(stylePrefix + id);
+  if (raw) {
+    try {
+      const item = JSON.parse(raw);
+      if (typeof item.group === "string" && typeof item.pinned === "boolean" && Object.values(colors).includes(item.color)) return item;
+    } catch { /* Ignore invalid preferences from older installations. */ }
+  }
+  return { group: "", pinned: false, color: "" };
+}
+
+export function forgetStyle(id: string) { localStorage.removeItem(stylePrefix + id); }
+
 export function savedName(id: string) { return localStorage.getItem(namePrefix + id); }
 export function isArchived(id: string) { return localStorage.getItem(archivePrefix + id) === "1"; }
-export function renameSession(id: string, current: string, apply: (name: string) => Promise<void>) {
+export function editSession(id: string, current: string, groups: Set<string>, apply: (name: string, style: SessionStyle) => Promise<void>) {
+  const style = sessionStyle(id);
+  groupOptions.replaceChildren(...Array.from(groups, group => new Option(group, group)));
+  groupInput.value = style.group;
+  pinInput.checked = style.pinned;
+  for (const radio of swatches) radio.checked = radio.value === style.color;
   renameDialog.dataset.session = id;
   nameInput.value = current;
   nameInput.setCustomValidity("");
@@ -36,9 +72,16 @@ export function renameSession(id: string, current: string, apply: (name: string)
       nameInput.reportValidity();
       return;
     }
+    const group = groupInput.value.trim().normalize("NFC");
+    const color = swatches.find(radio => radio.checked)!.value;
+    const next = { group, color, pinned: pinInput.checked };
     const button = renameForm.querySelector<HTMLButtonElement>('[type="submit"]')!;
     button.disabled = true;
-    try { await apply(name); renameDialog.close(); }
+    try {
+      await apply(name, next);
+      localStorage.setItem(stylePrefix + id, JSON.stringify(next));
+      renameDialog.close();
+    }
     catch (error) { nameInput.setCustomValidity(String(error)); nameInput.reportValidity(); }
     finally { button.disabled = false; }
   };

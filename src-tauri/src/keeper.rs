@@ -327,7 +327,7 @@ impl Host {
             if let Some(frame) = self.output.lock().unwrap().frame(cursor, false) {
                 return frame;
             }
-            if tokio::time::timeout(Duration::from_secs(2), changed.changed())
+            if tokio::time::timeout(Duration::from_secs(25), changed.changed())
                 .await
                 .is_err()
             {

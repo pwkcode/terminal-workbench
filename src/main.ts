@@ -7,8 +7,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-import { type Room, type SessionInfo, savedName, isArchived, renameSession, setupSessionSearch } from "./session-library";
-
+import { type Room, type SessionInfo, savedName, isArchived, editSession, forgetStyle, sessionStyle, type SessionStyle, setupSessionSearch } from "./session-library";
+import { arrange, markOutput, reveal } from "./sidebar";
 
 const host = document.querySelector<HTMLElement>("#terminal")!;
 const status = document.querySelector<HTMLElement>(".mode")!;
@@ -30,6 +30,8 @@ const openEmpty = document.querySelector<HTMLButtonElement>("#open-empty")!;
 
 interface SessionView {
   label: string;
+  style: SessionStyle;
+  wake?: () => void;
   pane: HTMLElement;
   row: HTMLElement;
   select: HTMLButtonElement;
@@ -118,9 +120,14 @@ window.addEventListener("resize", dismissOnLayoutChange);
 renameItem.onclick = () => {
   const view = menuView;
   dismissSessionMenu(true);
-  if (view?.room) renameSession(view.room.id, view.label, async name => {
+  if (!view?.room) return;
+  const groups = new Set(views.map(item => item.style.group).filter(Boolean));
+  editSession(view.room.id, view.label, groups, async (name, style) => {
     await saveRoom(view, { name });
+    view.style = style;
     updateLabel(view, name);
+    arrange(views);
+    reveal(view);
   });
 };
 archiveItem.onclick = async () => {
@@ -209,6 +216,7 @@ deleteForm.onsubmit = async event => {
   setDialogBusy(deleteDialog, true);
   try {
     await saveRoom(view, { deleted: true, name: "Deleted room", cwd: null, claude_id: null });
+    forgetStyle(view.room.id);
     deleteDialog.close();
     removeView(view);
   } catch (error) { deleteError.textContent = String(error); }
@@ -329,12 +337,33 @@ findBar.addEventListener("keydown", event => {
 document.querySelector<HTMLButtonElement>("#find-next")!.onclick = () => findOutput();
 document.querySelector<HTMLButtonElement>("#find-previous")!.onclick = () => findOutput(true);
 document.querySelector<HTMLButtonElement>("#close-terminal-find")!.onclick = () => closeFind(true);
+
+const sizeKey = "terminal-workbench.font-size";
+let fontSize = Number(localStorage.getItem(sizeKey));
+if (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 28) fontSize = 14;
+const sizeButton = document.querySelector<HTMLButtonElement>("#reset-size")!;
+function setFontSize(value: number) {
+  fontSize = Math.max(10, Math.min(28, value));
+  sizeButton.textContent = fontSize + "px";
+  localStorage.setItem(sizeKey, String(fontSize));
+  for (const view of visibleViews()) {
+    if (!view.renderer) continue;
+    view.renderer.terminal.options.fontSize = fontSize;
+    view.renderer.fit.fit();
+  }
+  active?.renderer?.terminal.focus();
+}
+sizeButton.textContent = fontSize + "px";
+sizeButton.onclick = () => setFontSize(14);
+document.querySelector<HTMLButtonElement>("#smaller")!.onclick = () => setFontSize(fontSize - 1);
+document.querySelector<HTMLButtonElement>("#larger")!.onclick = () => setFontSize(fontSize + 1);
+
 function mountTerminal(host: HTMLElement) {
   const terminal = new Terminal({
     disableStdin: true,
     cursorBlink: false,
     fontFamily: 'Menlo, Monaco, "Cascadia Mono", Consolas, monospace',
-    fontSize: 14,
+    fontSize,
     theme: currentTheme(),
   });
   const fit = new FitAddon();
@@ -394,11 +423,18 @@ function renderLayout() {
     if (view === active) view.select.setAttribute("aria-current", "true");
     else view.select.removeAttribute("aria-current");
   }
-  for (const view of visible) view.renderer?.fit.fit();
+  for (const view of visible) {
+    markOutput(view, false);
+    view.wake?.();
+    if (!view.renderer) continue;
+    if (view.renderer.terminal.options.fontSize !== fontSize) view.renderer.terminal.options.fontSize = fontSize;
+    view.renderer.fit.fit();
+  }
 }
 
 function select(view: SessionView, focus = true) {
   if (view.row.hidden) return;
+  reveal(view);
   if (active !== view) {
     closeFind();
     dropStoppedRenderer(active);
@@ -425,7 +461,7 @@ function setStatus(view: SessionView, message: string) {
   if (active === view) status.textContent = message;
 }
 
-function createView(label: string): SessionView {
+function createView(label: string, style: SessionStyle = { group: "", pinned: false, color: "" }): SessionView {
   const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
   const selectButton = row.querySelector<HTMLButtonElement>(".select-session")!;
   const actions = row.querySelector<HTMLButtonElement>(".session-actions")!;
@@ -451,7 +487,7 @@ function createView(label: string): SessionView {
   stopped.append(text, resume, reopen);
   pane.append(terminalHost, stopped);
   const badge = row.querySelector<HTMLElement>(".room-state")!;
-  const view: SessionView = { label, pane, row, select: selectButton, actions, terminalHost, stopped, resume, reopen, badge, message: "Opening…" };
+  const view: SessionView = { style, label, pane, row, select: selectButton, actions, terminalHost, stopped, resume, reopen, badge, message: "Opening…" };
   resume.onclick = () => void openSession({ roomView: view, resume: true });
   reopen.onclick = () => void openSession({ roomView: view });
   pane.addEventListener("focusin", () => {
@@ -472,6 +508,9 @@ function createView(label: string): SessionView {
 }
 
 function disposeRenderer(view: SessionView) {
+  view.inputListener?.dispose();
+  view.resizeListener?.dispose();
+  view.wake?.();
   // xterm may never call a queued write callback after disposal.
   view.cancelWrite?.();
   view.renderer?.terminal.dispose();
@@ -484,6 +523,7 @@ function dropStoppedRenderer(view: SessionView | undefined) {
 
 function markStopped(view: SessionView, id: string) {
   if (view.id !== id) return;
+  view.wake?.();
   view.id = undefined;
   view.replaying = false;
   view.cancelWrite?.();
@@ -530,6 +570,7 @@ function removeView(view: SessionView) {
   disposeRenderer(view);
   view.pane.remove();
   view.row.remove();
+  arrange(views);
   if (active !== view) {
     renderLayout();
     if (hadRowFocus) active?.renderer?.terminal.focus();
@@ -553,6 +594,18 @@ function selectNeighbor(index: number) {
   }
 }
 
+function yieldBackground(view: SessionView, delay: number) {
+  return new Promise<void>(resolve => {
+    const timer = window.setTimeout(resume, delay);
+    function resume() {
+      window.clearTimeout(timer);
+      view.wake = undefined;
+      resolve();
+    }
+    view.wake = resume;
+  });
+}
+
 async function receive(view: SessionView, id: string, fresh: boolean) {
   const renderer = view.renderer;
   if (!renderer) return;
@@ -560,9 +613,9 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
   let cursor: number | null = fresh ? 0 : null;
   let connected = false;
   try {
-    while (view.id === id) {
+    while (view.id === id && view.renderer === renderer) {
       const bytes: ArrayBuffer = await invoke("read_session", { id, cursor });
-      if (view.id !== id) return;
+      if (view.id !== id || view.renderer !== renderer) return;
       const frame = new DataView(bytes);
       const flags = frame.getUint8(0);
       const cols = frame.getUint16(1, true);
@@ -574,6 +627,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
         renderer.terminal.resize(cols, rows);
       }
       if (bytes.byteLength > 13) {
+        if (view.pane.inert && connected) markOutput(view, true);
         await new Promise<void>((resolve, reject) => {
           const done = () => {
             if (view.cancelWrite === done) view.cancelWrite = undefined;
@@ -587,7 +641,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
           }
         });
       }
-      if (view.id !== id) return;
+      if (view.id !== id || view.renderer !== renderer) return;
       const restored = view.replaying;
       view.replaying = false;
       if (restored) renderer.fit.fit();
@@ -603,13 +657,16 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
         if (active === view) renderer.terminal.focus();
         connected = true;
       }
+      if (view.pane.inert && bytes.byteLength > 13) {
+        await yieldBackground(view, bytes.byteLength >= 16384 + 13 ? 80 : 250);
+      }
     }
   } catch (error) {
-    if (view.id === id) {
+    if (view.id === id && view.renderer === renderer) {
       view.replaying = false;
       renderer.terminal.options.disableStdin = true;
       const current = await invoke<SessionInfo[]>("begin_workspace").catch(() => null);
-      if (view.id !== id) return;
+      if (view.id !== id || view.renderer !== renderer) return;
       if (current && !current.some(info => info.id === id)) markStopped(view, id);
       else setStatus(view, `Disconnected: ${error}`);
     }
@@ -677,6 +734,7 @@ function updateLabel(view: SessionView, name: string) {
   view.label = name;
   view.select.querySelector("span")!.textContent = name;
   view.select.title = name;
+  view.select.setAttribute("aria-label", name + (view.select.classList.contains("unread") ? ", new output" : ""));
   view.pane.setAttribute("aria-label", name);
   view.actions.title = `Actions for ${name}`;
   view.actions.setAttribute("aria-label", view.actions.title);
@@ -688,6 +746,9 @@ function hideView(view: SessionView) {
   if (menuView === view) dismissSessionMenu();
   forgetSplit(view.id);
   view.row.hidden = true;
+  disposeRenderer(view);
+  markOutput(view, false);
+  arrange(views);
   view.pane.inert = true;
   view.row.classList.remove("active");
   view.select.removeAttribute("aria-current");
@@ -698,18 +759,26 @@ function hideView(view: SessionView) {
 async function activateRoom(room: Room) {
   const view = views.find(item => item.room?.id === room.id);
   if (!view?.room) return;
-  if (view.room.archived) await saveRoom(view, { archived: false });
-  view.row.hidden = false;
+  if (view.room.archived) {
+    const live = await invoke<SessionInfo[]>("begin_workspace");
+    const info = live.find(item => item.id === view.room?.host_id);
+    await saveRoom(view, { archived: false });
+    view.row.hidden = false;
+    if (info) attachHost(view, info, false);
+    else if (view.id) markStopped(view, view.id);
+    arrange(views);
+  }
   setTimeout(() => select(view), 0);
 }
 
 function mountRoom(room: Room, info?: SessionInfo, fresh = false) {
-  const view = createView(room.name);
+  const view = createView(room.name, sessionStyle(room.id));
   view.room = room;
   view.actions.hidden = false;
   view.row.hidden = room.archived;
   updateLabel(view, room.name);
-  if (info) attachHost(view, info, fresh);
+  if (info && room.archived) view.id = info.id;
+  else if (info) attachHost(view, info, fresh);
   else setStatus(view, keeperScanFailed ? "Shell state unavailable" : "Shell stopped");
   updateRoomControls(view);
   return view;
@@ -765,6 +834,7 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
       const room = roomFor(info);
       await invoke("save_room", { room });
       view = mountRoom(room, info, true);
+      arrange(views);
     }
     const left = options.pairWith;
     if (left?.id && views.includes(left) && !left.row.hidden) {
@@ -880,26 +950,24 @@ async function startDesktop() {
     shell = name;
     macPalette = (localStorage.getItem(themeKey) ?? (name === "zsh" ? "mac-cli" : "vs-code")) === "mac-cli";
     applyTheme();
-    if (name === "zsh") {
-      // Restore split IDs only after the keeper has listed the current sessions.
-      const live = new Set(sessions.map(info => info.id));
-      splitPairs = splitPairs.filter(pair => pair.every(id => live.has(id)));
-      saveSplits();
-      window.addEventListener("keydown", event => {
-        if (!event.metaKey || event.ctrlKey || event.altKey || event.isComposing
-            || document.querySelector("dialog[open]")) return;
-        const key = event.key.toLowerCase();
-        if (event.shiftKey && key === "o") showProjectDialog();
-        else if (event.shiftKey) return;
-        else if (key === "d" && active?.id) void toggleSplit();
-        else if (key === "f" && active?.renderer) showFind();
-        else if (key === "t" && !add.disabled && !splitting) void openSession();
-        else if (key === "k" && active?.renderer && findBar.hidden && active.pane.contains(document.activeElement)) active.renderer.terminal.clear();
-        else return;
-        event.preventDefault();
-        event.stopPropagation();
-      }, true);
-    }
+    const live = new Set(sessions.map(info => info.id));
+    splitPairs = splitPairs.filter(pair => pair.every(id => live.has(id)));
+    if (!keeperScanFailed) saveSplits();
+    window.addEventListener("keydown", event => {
+      const mac = name === "zsh";
+      const shortcut = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey && !event.metaKey;
+      if (!shortcut || event.altKey || event.isComposing || document.querySelector("dialog[open]")) return;
+      const key = event.key.toLowerCase();
+      if (mac && event.shiftKey && key === "o") showProjectDialog();
+      else if (mac && event.shiftKey) return;
+      else if (key === "d" && active?.id) void toggleSplit();
+      else if (key === "f" && active?.renderer) showFind();
+      else if (key === "t" && !add.disabled && !splitting) void openSession();
+      else if (mac && key === "k" && active?.renderer && findBar.hidden && active.pane.contains(document.activeElement)) active.renderer.terminal.clear();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
     if (name === "zsh") {
       void enableFinderDrop().catch(error => {
         console.warn("Finder drag-and-drop is unavailable:", error);
@@ -934,6 +1002,8 @@ async function startDesktop() {
       } catch { importErrors++; }
     }
     showStorageWarning();
+    arrange(views);
+    document.querySelector<HTMLElement>("#text-size")!.hidden = false;
     setupSessionSearch(shell, () => views.flatMap(view =>
       view.room ? [{ room: view.room, running: Boolean(view.id) }] : []), activateRoom);
     add.disabled = false;
