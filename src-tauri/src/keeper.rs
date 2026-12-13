@@ -572,11 +572,31 @@ mod tests {
                 io::sink(),
             )));
         }
+        // Windows may report an expanded path for the runner's 8.3 TEMP alias.
+        // Compare real directories, retaining the check for each distinct host.
+        let matches_dir = |h: &Endpoint, expected: &Path| {
+            crate::prompt::directory(&root, h.info.id)
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p == expected.canonicalize().unwrap())
+        };
+        let mut reported = false;
         let ready = tokio::time::timeout(Duration::from_secs(90), async {
             loop {
                 let hosts = list(&root).unwrap();
+                if !reported && start.elapsed().as_secs() >= 25 {
+                    reported = true;
+                    eprintln!("{} hosts, {} prompt records", hosts.len(), hosts.iter()
+                        .filter(|h| crate::prompt::time(&root, h.info.id).is_some()).count());
+                    if let Some(h) = hosts.iter().find(|h| !matches_dir(h, h.info.start_dir.as_ref().unwrap())) {
+                        let state = fs::read_to_string(crate::prompt::file(&root, h.info.id));
+                        eprintln!("Expected {:?}, recorded {:?}", h.info.start_dir, state);
+                        if let Ok(frame) = call(h, Operation::Read { cursor: None }).await {
+                            eprintln!("Test shell startup: {:?}", String::from_utf8_lossy(&frame[13..]).chars().take(512).collect::<String>());
+                        }
+                    }
+                }
                 if hosts.len() == 20 && hosts.iter().all(|h|
-                    crate::prompt::directory(&root, h.info.id) == h.info.start_dir
+                    matches_dir(h, h.info.start_dir.as_ref().unwrap())
                 ) {
                     break hosts;
                 }
@@ -591,8 +611,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if ready.iter().all(|h|
-                    crate::prompt::directory(&root, h.info.id) ==
-                        Some(h.info.start_dir.as_ref().unwrap().join("sub"))
+                    matches_dir(h, &h.info.start_dir.as_ref().unwrap().join("sub"))
                 ) { break; }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -606,8 +625,7 @@ mod tests {
         }
         assert!(list(&root).unwrap().is_empty());
         for host in &ready {
-            let saved = crate::prompt::directory(&root, host.info.id).unwrap();
-            assert_eq!(saved, host.info.start_dir.as_ref().unwrap().join("sub"));
+            assert!(matches_dir(host, &host.info.start_dir.as_ref().unwrap().join("sub")));
         }
         fs::remove_dir_all(root).unwrap();
     }

@@ -55,7 +55,10 @@ export function watchCommand(id: string, completed: () => void) {
     if (cancelled || !notify.checked) return;
     const stamp = await invoke<number | null>("prompt_time", { id }).catch(() => null);
     if (cancelled || !notify.checked || stamp === null) return;
-    if (stamp < started) timer = window.setTimeout(inspect, 2000);
+    if (stamp < started) {
+      const delay = Date.now() - started < 60_000 ? 2000 : 10_000;
+      timer = window.setTimeout(inspect, delay);
+    }
     else if (stamp - started >= 5000) completed();
   }
   return () => { cancelled = true; clearTimeout(timer); };

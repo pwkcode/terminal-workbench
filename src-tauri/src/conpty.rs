@@ -81,9 +81,9 @@ fn spawn_shell(console: &Console, job: &OwnedHandle, cwd: Option<&Path>, state: 
         let path = path.to_str().ok_or_else(|| io::Error::other("Invalid data path"))?;
         args.push_str(" -NoExit -Command \"$global:twbOriginalPrompt = $function:prompt; function global:prompt { \
             $label = & $global:twbOriginalPrompt; \
-            try { [IO.File]::WriteAllText('");
+            try { if ($PWD.Provider.Name -eq 'FileSystem') { [IO.File]::WriteAllText('");
         args.push_str(&path.replace('\'', "''"));
-        args.push_str("', $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath) } catch {}; \
+        args.push_str("', $PWD.Path) } } catch {}; \
             $label }\"");
     }
     let mut command: Vec<u16> = args

@@ -19,6 +19,10 @@ MOCK = r"""(() => {
     async invoke(cmd, a = {}) {
       if (cmd === "plugin:event|listen") { listeners.set(a.event, a.handler); return seq; }
       if (cmd === "shell_name") return "zsh";
+      if (cmd === "prompt_time") {
+        window.checkedPrompt = a.id;
+        return Date.now();
+      }
       if (cmd === "begin_workspace") return [...live.values()];
       if (cmd === "list_rooms") return {rooms, skipped_ids: [], unreadable_count: 0};
       if (cmd === "save_room") {
@@ -144,5 +148,23 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Shell stopped", exact=True)).to_be_visible()
     expect(page.locator("html")).not_to_have_class("mac-cli")
     expect(page.locator(".bar button")).to_have_count(0)
+    page.get_by_role("button", name="Reopen Shell").click()
+    expect(page.locator(".mode")).to_have_text("Local session")
+    assert page.evaluate("starts[0].restoreHost") == "session-4"
+    assert page.evaluate("writes.length") == 0
+    page.locator("#about").click()
+    page.locator("#notify-commands").check()
+    page.keyboard.press("Escape")
+    page.locator(".terminal-pane:not([inert]) .xterm").click(position={"x": 20, "y": 20})
+    page.keyboard.press("Enter")
+    page.wait_for_function("writes.length === 1")
+    page.locator(".select-session").first.click()
+    toast = page.locator("#command-finished")
+    expect(toast).to_be_hidden()
+    expect(toast).to_have_text("Command finished · zsh 4", timeout=12000)
+    assert page.evaluate("checkedPrompt === writes[0].id")
+    toast.click()
+    expect(page.locator(".profile")).to_have_text("zsh 4")
+    expect(toast).to_be_hidden()
     assert not errors, errors
     print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, toolbar removal, and preservation of saved palette")
