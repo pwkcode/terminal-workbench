@@ -50,6 +50,7 @@ bootstrap = r"""(() => {
          return;
        }
        case "shell_name": return "zsh";
+       case "claude_binding": return null;
        case "session_cwd": return "/tmp/project";
        case "close_session": set(liveKey, list().filter(s=>s.id!==args.id)); return;
        case "open_session": {
@@ -83,7 +84,7 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://127.0.0.1:1432/")
-    expect(page.locator("#about")).to_have_text("v0.2.2")
+    expect(page.locator("#about")).to_have_text("v0.2.3")
     page.locator("#about").click()
     expect(page.locator("#notify-commands")).not_to_be_checked()
     page.locator("#notify-commands").check()

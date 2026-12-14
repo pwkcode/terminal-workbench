@@ -13,6 +13,17 @@
       </header>
       <p id="room-storage-warning" role="status" hidden></p>
       <ul id="session-list"></ul>
+      <section id="quick-access" hidden aria-label="Quick access">
+        <header><h2>Quick access</h2>
+          <button id="add-favorite" class="icon-button" title="Favorite project" aria-label="Favorite project">☆</button>
+          <button id="add-command" class="icon-button" title="Save command" aria-label="Save command">+</button>
+        </header>
+        <div class="claude-shortcuts">
+          <button id="new-claude" title="Insert claude">Claude</button>
+          <button id="resume-claude" title="Resume the linked chat or open the Claude picker">Resume ↗</button>
+        </div>
+        <ul id="quick-list"></ul>
+      </section>
     </nav>
     <section class="panel" aria-label="Terminal">
       <header class="bar"><h1>Terminal</h1><span class="profile"></span></header>
@@ -60,6 +71,24 @@
     <button type="button" role="menuitem" tabindex="-1" id="close-session">Stop Shell</button>
     <button type="button" role="menuitem" tabindex="-1" id="delete-room" class="destructive" aria-haspopup="dialog">Delete Room…</button>
   </div>
+  <dialog id="quick-dialog" aria-labelledby="quick-title">
+    <form id="quick-form">
+      <h2 id="quick-title">Save command</h2>
+      <label for="quick-label">Shortcut name</label>
+      <input id="quick-label" maxlength="60" autocomplete="off" placeholder="Optional" />
+      <label for="quick-value" id="quick-kind">Command</label>
+      <input id="quick-value" maxlength="2048" required autocomplete="off" spellcheck="false" />
+      <button id="quick-example" type="button">Use claude --dangerously-skip-permissions</button>
+      <p id="quick-hint"></p>
+      <p id="quick-risk" hidden>This option skips Claude permission prompts. Use it only in a trusted, isolated environment.</p>
+      <p id="quick-error" class="room-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="quick-delete">Remove</button>
+        <button type="button" id="quick-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="project-dialog" aria-labelledby="project-title">
     <form id="project-form">
       <h2 id="project-title"><label for="project-path">Open terminal in folder</label></h2>
@@ -77,6 +106,7 @@
       <h2 id="rename-title">Edit session</h2>
       <label for="session-name">Name</label>
       <input id="session-name" maxlength="80" required autocomplete="off" autofocus />
+      <label class="pin-label" id="follow-label" hidden><input id="follow-claude" type="checkbox" /> Use Claude session name</label>
       <label for="session-group">Group</label>
       <input id="session-group" list="session-groups" maxlength="48" placeholder="Ungrouped" autocomplete="off" />
       <datalist id="session-groups"></datalist>
@@ -90,7 +120,7 @@
   <dialog id="claude-dialog" aria-labelledby="claude-title">
     <form id="claude-form">
       <h2 id="claude-title">Link a Claude Code conversation</h2>
-      <p id="claude-help">In the existing Claude chat, use /status to find its session ID. Paste the ID and the absolute project folder. This does not start Claude.</p>
+      <p id="claude-help">New Workbench shells link Claude automatically. To link manually, copy the session ID from /status and enter its original project folder.</p>
       <label>Conversation ID<input id="claude-id" maxlength="36" required autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" /></label>
       <label>Project folder<input id="claude-folder" required autocomplete="off" spellcheck="false" placeholder="/Users/me/project" /></label>
       <p class="room-error" id="claude-error" role="alert"></p>

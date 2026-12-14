@@ -18,7 +18,8 @@ MOCK = r"""(() => {
     transformCallback(fn) { callbacks.set(++seq, fn); return seq; },
     async invoke(cmd, a = {}) {
       if (cmd === "plugin:event|listen") { listeners.set(a.event, a.handler); return seq; }
-      if (cmd === "shell_name") return "zsh";
+      if (cmd === "shell_name") return sessionStorage.getItem("shell") || "zsh";
+      if (cmd === "claude_binding") return JSON.parse(sessionStorage.getItem("binding:" + a.id) || "null");
       if (cmd === "prompt_time") {
         window.checkedPrompt = a.id;
         return Date.now();
@@ -168,3 +169,65 @@ with sync_playwright() as playwright:
     expect(toast).to_be_hidden()
     assert not errors, errors
     print("PASS: folder validation, shell start CWD, split inheritance, pane focus, safe drops, Ctrl+C, newline shortcuts, Cmd+F, unsplit, toolbar removal, and preservation of saved palette")
+
+    # Two linked conversations in the same directory must never get mixed up.
+    ids = ["12345678-1234-4123-8123-123456789012", "87654321-1234-4123-8123-123456789012"]
+    def link(host, session, title, cwd="/tmp/project"):
+        page.evaluate("""([host, id, title, cwd]) => sessionStorage.setItem("binding:session-" + host,
+            JSON.stringify({id, event: crypto.randomUUID(), title, cwd}))""", [host,session,title,cwd])
+    link(1, ids[0], "งาน Claude")
+    link(2, ids[1], None)
+    page.reload()
+    expect(page.get_by_title("งาน Claude", exact=True)).to_be_visible()
+    expect(page.get_by_title("project · 87654321", exact=True)).to_be_visible()
+    page.get_by_title("งาน Claude", exact=True).click()
+    page.locator("#resume-claude").click()
+    page.wait_for_function("writes.length === 1")
+    assert page.evaluate("writes[0].data") == "builtin cd -- '/tmp/project' && claude --resume " + ids[0]
+    page.get_by_role("button", name="Actions for งาน Claude").click()
+    page.locator("#rename-session").click()
+    page.locator("#session-name").fill("My own room")
+    page.locator("#rename-form .primary").click()
+    expect(page.locator(".profile")).to_have_text("My own room")
+    link(1, ids[1], "Next conversation")
+    page.reload()
+    expect(page.locator(".profile")).to_have_text("My own room")
+    page.wait_for_function("() => JSON.parse(sessionStorage.getItem('mock-rooms')).find(r=>r.host_id==='session-1').claude_id.startsWith('87654321')")
+    page.get_by_role("button", name="Actions for My own room").click()
+    page.locator("#rename-session").click()
+    page.locator("#follow-claude").check()
+    page.locator("#rename-form .primary").click()
+    expect(page.locator(".profile")).to_have_text("Next conversation")
+
+    for platform, folder, expected in [
+        ("zsh", "/tmp/it's งาน", r"builtin cd -- '/tmp/it'\''s งาน'"),
+        ("PowerShell", r"C:\it's [งาน]", r"Set-Location -LiteralPath 'C:\it''s [งาน]'")
+    ]:
+        page.evaluate("shell=>{sessionStorage.setItem('shell',shell);localStorage.removeItem('terminal-workbench.quick-access.v1')}", platform)
+        page.reload()
+        expect(page.locator(".mode")).to_have_text("Local session")
+        page.locator("#add-favorite").click()
+        page.locator("#quick-label").fill("My project")
+        page.locator("#quick-value").fill(folder)
+        page.locator("#quick-form .primary").click()
+        page.locator("#add-command").click()
+        page.locator("#quick-example").click()
+        expect(page.locator("#quick-risk")).to_be_visible()
+        page.locator("#quick-form .primary").click()
+        page.reload()
+        expect(page.locator(".mode")).to_have_text("Local session")
+        assert page.evaluate("writes.length") == 0
+        page.locator(".quick-project").click()
+        page.wait_for_function("writes.length === 1")
+        assert page.evaluate("writes[0].data") == expected
+        page.locator(".quick-command").click()
+        page.wait_for_function("writes.length === 2")
+        assert page.evaluate("writes[1].data") == "claude --dangerously-skip-permissions"
+        page.get_by_role("button", name="Open My project in new session").click()
+        page.wait_for_function("starts.length === 1")
+        assert page.evaluate("starts[0].cwd") == folder
+        page.get_by_role("button", name="Edit My project").click()
+        page.locator("#quick-delete").click()
+        expect(page.locator(".quick-project")).to_have_count(0)
+    assert not errors, errors
+    print("PASS: exact Claude links, manual names, quick access, literal project paths and no implicit Enter")

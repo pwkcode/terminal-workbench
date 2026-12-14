@@ -8,6 +8,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { type Room, type SessionInfo, savedName, isArchived, editSession, forgetStyle, sessionStyle, type SessionStyle, setupSessionSearch } from "./session-library";
+import { directoryCommand, projectPath as isProjectPath, setupQuickAccess } from "./quick-access";
 import { setupAbout, watchCommand, announce } from "./about";
 import { arrange, markOutput, reveal, setupOrdering } from "./sidebar";
 
@@ -50,6 +51,9 @@ interface SessionView {
   reopen: HTMLButtonElement;
   badge: HTMLElement;
   saving?: boolean;
+  linkTitle?: string;
+  syncAfterSave?: boolean;
+  linkCheck?: number;
   inputListener?: { dispose(): void };
   resizeListener?: { dispose(): void };
 }
@@ -77,7 +81,7 @@ function showSessionMenu(view: SessionView, last = false) {
   menuView = view;
   if (!view.room || view.saving) { dismissSessionMenu(); return; }
   renameItem.hidden = archiveItem.hidden = false;
-  linkItem.hidden = shell !== "zsh";
+  linkItem.hidden = false;
   closeItem.hidden = !view.id;
   deleteItem.hidden = Boolean(view.id) || keeperScanFailed;
   sessionMenu.setAttribute("aria-label", `Actions for ${view.label}`);
@@ -124,8 +128,18 @@ renameItem.onclick = () => {
   dismissSessionMenu(true);
   if (!view?.room) return;
   const groups = new Set(views.map(item => item.style.group).filter(Boolean));
+  const follow = document.querySelector<HTMLInputElement>("#follow-claude")!;
+  const nameField = document.querySelector<HTMLInputElement>("#session-name")!;
+  const automatic = view.linkTitle ?? "";
+  document.querySelector<HTMLElement>("#follow-label")!.hidden = !automatic;
+  follow.checked = Boolean(automatic && !hasCustomName(view.room));
+  follow.onchange = () => { if (follow.checked) nameField.value = automatic; };
+  nameField.oninput = () => { nameField.setCustomValidity(""); follow.checked = false; };
   editSession(view.room.id, view.label, groups, async (name, style) => {
-    await saveRoom(view, { name });
+    if (!view.room) return;
+    const custom_name = follow.checked && name === automatic ? false :
+      name !== view.label || hasCustomName(view.room);
+    await saveRoom(view, { name, custom_name });
     view.style = style;
     updateLabel(view, name);
     arrange(views);
@@ -174,6 +188,7 @@ linkItem.onclick = async () => {
   claudeError.textContent = "";
   unlink.hidden = !view.room.claude_id;
   claudeId.value = view.room.claude_id ?? "";
+  claudeFolder.placeholder = shell === "zsh" ? "/Users/me/project" : "C:\\Projects\\App";
   claudeFolder.value = view.room.cwd ?? "";
   claudeDialog.showModal();
   claudeId.focus();
@@ -188,13 +203,14 @@ async function editClaude(clear = false) {
   const id = claudeId.value.trim();
   const cwd = claudeFolder.value.trim();
   claudeError.textContent = "";
-  if (!clear && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || !formatPosixDrop([cwd]))) {
+  if (!clear && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || !isProjectPath(cwd, shell === "zsh"))) {
     claudeError.textContent = "Enter a full Claude session ID (UUID) and an absolute project folder.";
     return;
   }
   setDialogBusy(claudeDialog, true);
   try {
     await saveRoom(view, clear ? { claude_id: null } : { claude_id: id.toLowerCase(), cwd });
+    view.linkTitle = undefined;
     claudeDialog.close();
   } catch (error) { claudeError.textContent = String(error); }
   finally { setDialogBusy(claudeDialog, false); }
@@ -238,12 +254,53 @@ async function saveRoom(view: SessionView, patch: Partial<Room>) {
     await invoke("save_room", { room });
     view.room = room;
     updateRoomControls(view);
-  } finally { view.saving = false; }
+  } finally {
+    view.saving = false;
+    if (view.syncAfterSave) {
+      view.syncAfterSave = false;
+      void syncClaude(view);
+    }
+  }
 }
+
+interface ClaudeBinding { event: string; id: string; title: string | null; cwd: string }
+
+function hasCustomName(room: Room) {
+  return room.custom_name ?? room.name !== shell + " " + room.number;
+}
+
+async function syncClaude(view: SessionView) {
+  const id = view.room?.host_id;
+  if (!id || view.room?.deleted) return;
+  const check = view.linkCheck = (view.linkCheck ?? 0) + 1;
+  try {
+    const link = await invoke<ClaudeBinding | null>("claude_binding", { id });
+    if (!link || check !== view.linkCheck || view.room?.host_id !== id || view.room.deleted || !views.includes(view)) return;
+    if (view.saving) { view.syncAfterSave = true; return; }
+    const original = view.room;
+    const project = link.cwd.split(/[\\/]/).filter(Boolean).pop() || "Claude";
+    const title = Array.from(link.title || (Array.from(project).slice(0, 60).join("") + " · " + link.id.slice(0, 8))).slice(0, 80).join("");
+    if (original.claude_event === link.event) {
+      if (original.claude_id === link.id) view.linkTitle = title;
+      return;
+    }
+    const custom = hasCustomName(original);
+    const name = custom ? original.name : title;
+    await saveRoom(view, {
+      name, custom_name: custom, claude_id: link.id, cwd: link.cwd, claude_event: link.event,
+    });
+    view.linkTitle = title;
+    updateLabel(view, name);
+  } catch (error) {
+    if (view.room?.host_id === id) setStatus(view, "Could not sync Claude link: " + String(error));
+  }
+}
+
 function updateRoomControls(view: SessionView) {
   const stopped = Boolean(view.room && !view.id);
   view.stopped.hidden = view.badge.hidden = !stopped;
-  view.resume.hidden = !(stopped && view.room?.claude_id && shell === "zsh");
+  view.resume.hidden = !(stopped && view.room?.claude_id);
+  view.row.classList.toggle("claude-linked", Boolean(view.room?.claude_id));
   if (stopped && keeperScanFailed) {
     view.badge.textContent = "Unknown";
     view.stopped.firstElementChild!.textContent = "Could not check the shell. Your room is saved. Reopen Workbench to retry.";
@@ -622,6 +679,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
       if (view.id !== id || view.renderer !== renderer) return;
       const frame = new DataView(bytes);
       const flags = frame.getUint8(0);
+      if (flags & 4) void syncClaude(view);
       const cols = frame.getUint16(1, true);
       const rows = frame.getUint16(3, true);
       cursor = Number(frame.getBigUint64(5, true));
@@ -775,6 +833,7 @@ async function activateRoom(room: Room) {
     const info = live.find(item => item.id === view.room?.host_id);
     await saveRoom(view, { archived: false });
     view.row.hidden = false;
+    void syncClaude(view);
     if (info) attachHost(view, info, false);
     else if (view.id) markStopped(view, view.id);
     arrange(views);
@@ -788,6 +847,7 @@ function mountRoom(room: Room, info?: SessionInfo, fresh = false) {
   view.actions.hidden = false;
   view.row.hidden = room.archived;
   updateLabel(view, room.name);
+  if (!fresh) void syncClaude(view);
   if (info && room.archived) view.id = info.id;
   else if (info) attachHost(view, info, fresh);
   else setStatus(view, keeperScanFailed ? "Shell state unavailable" : "Shell stopped");
@@ -812,7 +872,7 @@ function roomFor(info: SessionInfo, migrate = false): Room {
   return {
     id: info.id, number, name: (migrate ? savedName(info.id) : null) || `${shell} ${number}`,
     archived: migrate && isArchived(info.id), host_id: info.id, cwd: info.start_dir ?? null,
-    claude_id: null, deleted: false,
+    claude_id: null, custom_name: migrate && Boolean(savedName(info.id)), deleted: false,
   };
 }
 
@@ -844,6 +904,7 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
       });
       attachHost(reopening, info, true);
       view = reopening;
+      void syncClaude(view);
     } else {
       const room = roomFor(info);
       await invoke("save_room", { room });
@@ -873,6 +934,36 @@ async function openSession(options: {cwd?: string; pairWith?: SessionView; dialo
     projectSubmit.disabled = projectCancel.disabled = false;
     renderLayout();
   }
+}
+
+function insertShortcut(value: string) {
+  const view = active;
+  const terminal = view?.renderer?.terminal;
+  if (!view?.id || !terminal || terminal.options.disableStdin || view.replaying) {
+    status.textContent = "Open a shell before inserting a shortcut.";
+    return;
+  }
+  if (!value || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) {
+    setStatus(view, "Only single-line shortcuts are supported.");
+    return;
+  }
+  terminal.focus();
+  terminal.paste(value);
+}
+
+function resumeShortcut() {
+  const view = active;
+  if (!view?.room?.claude_id) { insertShortcut("claude --resume"); return; }
+  if (!view.id) { void openSession({ roomView: view, resume: true }); return; }
+  const { cwd, claude_id } = view.room;
+  const mac = shell === "zsh";
+  if (!cwd || !isProjectPath(cwd, mac) || !/^[0-9a-f-]{36}$/i.test(claude_id)) {
+    setStatus(view, "Check the linked folder and session ID.");
+    return;
+  }
+  const cd = directoryCommand(cwd, mac);
+  const resume = "claude --resume " + claude_id;
+  insertShortcut(mac ? cd + " && " + resume : "if (" + cd + " -PassThru -ErrorAction Stop) { " + resume + " }");
 }
 
 function showProjectDialog() {
@@ -1008,6 +1099,7 @@ async function startDesktop() {
       const room = roomFor(info, stored.length === 0);
       if (stored.length !== 0) {
         room.name = savedName(info.id) ?? room.name;
+        room.custom_name = Boolean(savedName(info.id));
         room.archived = isArchived(info.id);
       }
       try {
@@ -1017,6 +1109,17 @@ async function startDesktop() {
     }
     showStorageWarning();
     setupAbout();
+    setupQuickAccess(shell === "zsh", {
+      folder: async () => {
+        const view = active;
+        if (!view?.id) return view?.room?.cwd ?? null;
+        return (await invoke<string | null>("session_cwd", { id: view.id }).catch(() => null)) ?? view.room?.cwd ?? null;
+      },
+      selection: () => active?.renderer?.terminal.getSelection() ?? "",
+      insert: insertShortcut,
+      open: cwd => { if (!splitting) void openSession({ cwd }); },
+      resume: resumeShortcut,
+    });
     setupOrdering(views);
     arrange(views);
     document.querySelector<HTMLElement>("#text-size")!.hidden = false;

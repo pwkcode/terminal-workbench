@@ -138,3 +138,28 @@ dialog input:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
 .select-session { user-select: none; -webkit-user-select: none; }
 .session-row.drop-before { box-shadow: inset 0 2px #3794ff; }
 .session-row.drop-after { box-shadow: inset 0 -2px #3794ff; }
+
+#quick-access { margin-top: auto; border-top: 1px solid #454545; flex: 0 0 auto; padding: 4px 7px 7px; }
+#quick-access header { display: flex; align-items: center; min-height: 30px; padding-left: 7px; }
+#quick-access h2 { margin-right: auto; }
+#quick-access .icon-button { font-size: 18px; }
+.claude-shortcuts { display: flex; gap: 5px; padding: 3px 4px; }
+.claude-shortcuts button { flex: 1; padding: 5px 0; background: #ffffff09; border: 1px solid #ffffff1f; border-radius: 4px; font-size: 12px; }
+.claude-shortcuts button:first-child::before { content: "✳"; color: #ed9975; margin-right: 5px; }
+.claude-linked .select-session svg { color: var(--icon-color, #ed9975); }
+#quick-list { max-height: 28vh; overflow-y: auto; padding: 0; list-style: none; }
+#quick-list li { display: flex; align-items: center; min-height: 29px; border-radius: 3px; }
+#quick-list button { flex-shrink: 0; padding: 5px 6px; }
+#quick-list button:first-child { text-align: left; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#quick-access button:hover, #quick-list li:hover { background: #ffffff0e; color: white; }
+.quick-command::before, .quick-project::before { display: inline-block; width: 20px; color: #90bff0; font: 12px monospace; }
+.quick-command::before { content: ">_"; }
+.quick-project::before { content: "★"; color: #e5bd73; }
+#quick-form label { display: block; margin-top: 13px; }
+#quick-form input { margin-top: 5px; }
+#quick-value { font-family: Menlo, Consolas, monospace; }
+#quick-example { margin-top: 10px; padding: 0; color: #89c6ff; font-size: 12px; overflow-wrap: anywhere; }
+#quick-hint { color: #bbb; line-height: 1.45; font-size: 12px; }
+#quick-risk, #quick-delete { color: #ffad96; }
+#quick-delete { margin-right: auto; }
+@media (max-height: 400px) { #quick-list { max-height: 18vh; } }

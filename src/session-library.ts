@@ -7,6 +7,8 @@ export interface Room {
   host_id: string | null;
   cwd: string | null;
   claude_id: string | null;
+  claude_event?: string | null;
+  custom_name?: boolean | null;
   deleted: boolean;
 }
 export interface SearchRoom { room: Room; running: boolean }
