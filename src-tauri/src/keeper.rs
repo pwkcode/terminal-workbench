@@ -65,6 +65,7 @@ pub enum Operation {
         rows: u16,
     },
     Close,
+    BindClaude(crate::claude::Binding),
     #[cfg(target_os = "macos")]
     CurrentDir,
 }
@@ -315,6 +316,8 @@ impl Output {
 }
 
 struct Host {
+    binding: PathBuf,
+    binding_changed: std::sync::atomic::AtomicBool,
     pty: Arc<Session>,
     output: Mutex<Output>,
     changed: watch::Sender<u64>,
@@ -324,7 +327,9 @@ impl Host {
     async fn read(&self, cursor: Option<u64>) -> Vec<u8> {
         let mut changed = self.changed.subscribe();
         loop {
-            if let Some(frame) = self.output.lock().unwrap().frame(cursor, false) {
+            let linked = self.binding_changed.swap(false, std::sync::atomic::Ordering::AcqRel);
+            if let Some(mut frame) = self.output.lock().unwrap().frame(cursor, linked) {
+                if linked { frame[0] |= 4; }
                 return frame;
             }
             if tokio::time::timeout(Duration::from_secs(25), changed.changed())
@@ -391,6 +396,13 @@ async fn handle(
             })
             .await?
         }
+        Operation::BindClaude(link) => {
+            let path = host.binding.clone();
+            tokio::task::spawn_blocking(move || link.save(&path)).await??;
+            host.binding_changed.store(true, std::sync::atomic::Ordering::Release);
+            host.changed.send_modify(|n| *n = n.wrapping_add(1));
+            Ok(Vec::new())
+        }
         Operation::Close => host.close().await.map(|_| Vec::new()),
         #[cfg(target_os = "macos")]
         Operation::CurrentDir => {
@@ -454,10 +466,11 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
     let alive = record(&launch.root, id, "alive");
     let manifest = record(&launch.root, id, "json");
     let state = crate::prompt::file(&launch.root, id);
+    let _claude_settings = crate::claude::Settings::prepare(&manifest)?;
     #[cfg(target_os = "macos")]
     let shell = Session::open_with_claude(launch.cols, launch.rows, launch.cwd.as_deref(), launch.claude_id, Some(&state))?;
     #[cfg(windows)]
-    let shell = Session::open_in(launch.cols, launch.rows, launch.cwd.as_deref(), Some(&state))?;
+    let shell = Session::open_in(launch.cols, launch.rows, launch.cwd.as_deref(), Some(&state), launch.claude_id)?;
     let session = Arc::new(shell);
     let lock = File::create_new(&alive)?;
     lock.lock()?;
@@ -474,6 +487,8 @@ async fn serve(launch: Launch, mut ready: impl Write) -> io::Result<()> {
             ),
         };
         let host = Arc::new(Host {
+            binding: crate::claude::binding_path(&launch.root, id),
+            binding_changed: std::sync::atomic::AtomicBool::new(false),
             pty: session.clone(),
             output: Mutex::new(output),
             changed: watch::channel(0).0,
@@ -705,6 +720,16 @@ mod tests {
             .await
             .unwrap();
         let original_id = first.info.id;
+        let session_id = Uuid::new_v4();
+        let path = crate::claude::binding_path(&root, original_id);
+        let link = crate::claude::Binding {
+            id: session_id, event: Uuid::new_v4(), cwd: root.clone(), title: Some("งาน".into()),
+        };
+        call(&first, Operation::BindClaude(link)).await.unwrap();
+        let frame = call(&first, Operation::Read { cursor: None }).await.unwrap();
+        assert_ne!(frame[0] & 4, 0);
+        assert_eq!(crate::claude::Binding::load(&path).unwrap().unwrap().id, session_id);
+        fs::remove_file(path).unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         let restored = list(&root).unwrap().pop().unwrap();
         assert_eq!(restored.info.id, original_id);

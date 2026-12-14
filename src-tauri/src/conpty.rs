@@ -68,7 +68,7 @@ fn create_job() -> io::Result<OwnedHandle> {
 
 // The job and pseudoconsole are assigned atomically at process creation, before
 // PowerShell can start a child. The unnamed job handle stays in this process.
-fn spawn_shell(console: &Console, job: &OwnedHandle, cwd: Option<&Path>, state: Option<&Path>) -> io::Result<OwnedHandle> {
+fn spawn_shell(console: &Console, job: &OwnedHandle, cwd: Option<&Path>, state: Option<&Path>, claude_id: Option<uuid::Uuid>) -> io::Result<OwnedHandle> {
     let root =
         std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("Missing SystemRoot"))?;
     let exe = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
@@ -84,7 +84,21 @@ fn spawn_shell(console: &Console, job: &OwnedHandle, cwd: Option<&Path>, state: 
             try { if ($PWD.Provider.Name -eq 'FileSystem') { [IO.File]::WriteAllText('");
         args.push_str(&path.replace('\'', "''"));
         args.push_str("', $PWD.Path) } } catch {}; \
-            $label }\"");
+            $label }; $global:twbSettings = '");
+        let settings = Path::new(path).with_extension("claude.json");
+        args.push_str(&settings.to_string_lossy().replace('\'', "''"));
+        args.push_str("'; function global:claude { \
+            $cli = Get-Command claude -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1; \
+            if (!$cli) { Write-Error 'Claude Code was not found on PATH.'; return }; \
+            if (($args -match '^(-p|--print|--settings(=.*)?|--help|-h|--version|-v|--)$') -or \
+                $args[0] -in @('auth','mcp','agents','plugin','update','doctor','install','config','remote-control','setup-token')) { \
+                & $cli @args \
+            } else { & $cli @args --settings $global:twbSettings } \
+        }");
+        if let Some(id) = claude_id {
+            args.push_str(&format!("; claude --resume {id}"));
+        }
+        args.push('"');
     }
     let mut command: Vec<u16> = args
         .encode_utf16()
@@ -168,10 +182,10 @@ pub struct Session {
 impl Session {
     #[cfg(test)]
     pub fn open(cols: u16, rows: u16) -> io::Result<Self> {
-        Self::open_in(cols, rows, None, None)
+        Self::open_in(cols, rows, None, None, None)
     }
 
-    pub fn open_in(cols: u16, rows: u16, cwd: Option<&Path>, state: Option<&Path>) -> io::Result<Self> {
+    pub fn open_in(cols: u16, rows: u16, cwd: Option<&Path>, state: Option<&Path>, claude_id: Option<uuid::Uuid>) -> io::Result<Self> {
         let dimensions = size(cols, rows)?;
         let job = create_job()?;
         let (input_read, input) = io::pipe()?;
@@ -187,7 +201,7 @@ impl Session {
             )
         })?;
         let console = Console(handle);
-        let process = spawn_shell(&console, &job, cwd, state)?;
+        let process = spawn_shell(&console, &job, cwd, state, claude_id)?;
         drop((input_read, output_write));
         let lifetime = Arc::new(Lifetime {
             job: Mutex::new(Some(job)),

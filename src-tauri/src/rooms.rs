@@ -17,6 +17,10 @@ pub struct Room {
     pub cwd: Option<PathBuf>,
     pub claude_id: Option<Uuid>,
     #[serde(default)]
+    pub claude_event: Option<Uuid>,
+    #[serde(default)]
+    pub custom_name: Option<bool>,
+    #[serde(default)]
     pub deleted: bool,
 }
 
@@ -142,7 +146,7 @@ mod tests {
         let mut room = Room {
             id: Uuid::new_v4(), number: 1, name: "งานเดิม".into(), archived: true,
             host_id: Some(Uuid::new_v4()), cwd: Some(std::env::temp_dir()),
-            claude_id: Some(Uuid::new_v4()), deleted: false,
+            claude_id: Some(Uuid::new_v4()), claude_event: None, custom_name: None, deleted: false,
         };
         assert!(load(&dir).unwrap().rooms.is_empty());
         save(&dir, &room).unwrap();
@@ -163,7 +167,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("twb-rooms-{}", Uuid::new_v4()));
         let room = |number: u32| Room {
             id: Uuid::new_v4(), number, name: format!("ห้อง {number}"), archived: number == 2,
-            host_id: None, cwd: Some(std::env::temp_dir()), claude_id: Some(Uuid::new_v4()), deleted: false,
+            host_id: None, cwd: Some(std::env::temp_dir()), claude_id: Some(Uuid::new_v4()), claude_event: None, custom_name: None, deleted: false,
         };
         let (first, second, bad) = (room(1), room(2), room(3));
         save(&dir, &first).unwrap();

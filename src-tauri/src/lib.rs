@@ -3,6 +3,8 @@ mod conpty;
 #[cfg(any(windows, target_os = "macos"))]
 mod keeper;
 #[cfg(any(windows, target_os = "macos"))]
+mod claude;
+#[cfg(any(windows, target_os = "macos"))]
 mod prompt;
 #[cfg(any(windows, target_os = "macos", test))]
 mod rooms;
@@ -13,7 +15,7 @@ mod macpty;
 mod desktop {
     use super::keeper::{self, Endpoint, Info, Operation};
     use super::rooms::{self, Room};
-    use super::prompt;
+    use super::{claude, prompt};
     use std::{collections::HashMap, io, path::PathBuf, sync::Mutex};
     use tauri::{AppHandle, Manager};
     use uuid::Uuid;
@@ -48,6 +50,7 @@ mod desktop {
             rooms::save(&dir, &room)?;
             if let Some(id) = previous.filter(|id| room.deleted || Some(*id) != room.host_id) {
                 let _ = std::fs::remove_file(prompt::file(&root, id));
+                let _ = std::fs::remove_file(claude::binding_path(&root, id));
             }
             Ok(())
         }).await
@@ -136,8 +139,8 @@ mod desktop {
                     .or_else(|| checked_start_dir(cwd).ok().flatten()),
                 _ => checked_start_dir(cwd)?,
             };
-            if claude_id.is_some() && (cwd.is_none() || !cfg!(target_os = "macos")) {
-                return Err(io::Error::other("Claude resume requires a macOS project folder"));
+            if claude_id.is_some() && cwd.is_none() {
+                return Err(io::Error::other("Claude resume requires a project folder"));
             }
             keeper::prepare(&root)?;
             keeper::spawn(&root, cols, rows, cwd, claude_id)
@@ -175,6 +178,11 @@ mod desktop {
         }
         let root = root(&app)?;
         worker(move || Ok(prompt::directory(&root, id).or(endpoint.info.start_dir))).await
+    }
+    #[tauri::command]
+    async fn claude_binding(app: AppHandle, id: Uuid) -> Result<Option<claude::Binding>, String> {
+        let path = claude::binding_path(&root(&app)?, id);
+        worker(move || claude::Binding::load(&path)).await
     }
     #[tauri::command]
     async fn prompt_time(app: AppHandle, id: Uuid) -> Result<Option<u64>, String> {
@@ -236,6 +244,12 @@ mod desktop {
         Ok(())
     }
     pub fn run() {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--twb-claude-start")) {
+            if let Some(manifest) = std::env::args_os().nth(2) {
+                let _ = claude::hook(std::path::Path::new(&manifest));
+            }
+            return;
+        }
         if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--session-host-v1"))
         {
             if let Err(e) = keeper::run_host() {
@@ -259,6 +273,7 @@ mod desktop {
                 open_session,
                 session_cwd,
                 prompt_time,
+                claude_binding,
                 open_releases,
                 read_session,
                 write_session,

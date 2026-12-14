@@ -70,10 +70,14 @@ fn stop_jobs(sid: libc::pid_t) -> io::Result<()> {
     }
 }
 
-const CLAUDE_RESUME: &str = r#"if command -v claude >/dev/null; then
-  command claude --resume "$1" || print -u2 'Could not resume this Claude conversation.'
+const CLAUDE_RESUME: &str = r#"if whence -p claude >/dev/null; then
+  claude --resume "$1" || print -u2 'Could not resume this Claude conversation.'
 else
   print -u2 'Claude Code was not found on PATH.'
+fi
+if [[ -n "$_twb_state" ]]; then
+  if (( ${+ZDOTDIR} )); then export TWB_ORIGINAL_ZDOTDIR=$ZDOTDIR; fi
+  export ZDOTDIR="${_twb_state%.cwd}.startup"
 fi
 exec /bin/zsh -il"#;
 
