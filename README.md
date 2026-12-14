@@ -30,7 +30,23 @@ to start a fresh process.
 | Split or unsplit | Ctrl+Shift+D | Cmd+D |
 | Find in terminal output | Ctrl+Shift+F | Cmd+F |
 
-### Version 0.2.2 on the development branch
+### Version 0.2.3 on the development branch
+
+**Quick access** is below the session list. Click the star to save the current
+project or edit its absolute path. Click a project to insert a quoted directory
+change at the prompt. Its **+** opens a new room there immediately. The **+**
+beside Quick access saves a single-line command, optionally from selected
+terminal text. Use **⋯** to edit or remove a shortcut. Commands and paths live
+in this device's WebView storage as plain text. Do not store secrets.
+
+**Claude** inserts `claude` at the current prompt. **Resume** prepares the
+linked UUID in the original folder, or opens the Claude picker via
+`claude --resume` when no conversation is linked. Review the text and press
+Enter. Shortcut insertion never sends Enter. Use an empty shell prompt.
+The optional `claude --dangerously-skip-permissions` example bypasses normal
+approval prompts and is intended only for trusted, isolated environments.
+
+### Version and alerts
 
 Click the version in the footer to open **About**. **Check for updates** asks
 GitHub for the latest stable release only when clicked. **GitHub Releases**
@@ -267,14 +283,24 @@ match and the terminal should show `finished`. The equivalent native shell
 and reconnect tests can also be run with `cargo test --manifest-path
 src-tauri/Cargo.toml --lib` on macOS.
 
-### Saved rooms and Claude Code (macOS)
+### Saved rooms and Claude Code (macOS and Windows)
 
 Closing or losing a shell does not remove the room. Stop Shell ends the process
 but keeps the room; Delete Room is separate and does not delete Claude history.
 Search Active or Archived to select saved rooms, including stopped rooms. Use
 Reopen Shell to start a fresh shell without replaying any old commands.
 
-To continue a local Claude Code chat: open the room’s ⋮ menu, choose **Link
+Start a new Workbench shell after updating. PowerShell and zsh wrap interactive
+`claude` launches in that shell with a temporary `--settings` file. Its
+[SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) links
+the session ID, project and custom title to that shell. There is no global
+Claude configuration change. When Claude omits the custom title, the room
+shows the folder and a short ID. **Rename…** overrides the name. Check
+**Use Claude session name** in that dialog to follow the chat again.
+
+Direct executable paths, aliases overriding the wrapper, command-line
+`--settings`, noninteractive print mode, or disabled hooks may bypass linking.
+To continue a local chat manually, open the room’s ⋮ menu, choose **Link
 Claude Chat…**, and enter its conversation UUID and original project folder.
 When the room is stopped, **Resume Conversation** invokes the installed Claude
 CLI with that exact session ID. Claude must still have the original local

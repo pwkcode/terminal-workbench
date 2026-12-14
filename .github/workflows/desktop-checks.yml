@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-2022]
+        os: [macos-15-intel, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -47,6 +47,11 @@ jobs:
           restore-keys: desktop-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Test local shells
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1 --nocapture
+      - name: Exercise local Claude hook with a fixture CLI
+        timeout-minutes: 6
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --bin terminal-workbench
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tests/claude-host.py
       - name: Check native build
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --lib --tests -- -D warnings
 
