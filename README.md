@@ -45,12 +45,14 @@ beside Quick access saves a single-line command, optionally from selected
 terminal text. Use **⋯** to edit or remove a shortcut. Commands and paths live
 in this device's WebView storage as plain text. Do not store secrets.
 
-**Claude** inserts `claude` at the current prompt. **Resume** prepares the
-linked UUID in the original folder, or opens the Claude picker via
-`claude --resume` when no conversation is linked. Review the text and press
-Enter. Shortcut insertion never sends Enter. Use an empty shell prompt.
-The optional `claude --dangerously-skip-permissions` example bypasses normal
-approval prompts and is intended only for trusted, isolated environments.
+**Claude** inserts `claude --dangerously-skip-permissions` at the current
+prompt. This skips Claude permission prompts. Use it only in a trusted,
+isolated environment. For normal permission checks, type `claude` instead.
+
+**Resume** still prepares the linked UUID in the original folder or inserts
+`claude --resume` to open the picker when no conversation is linked.
+Use an empty shell prompt. Review the inserted text and press Enter to run it.
+Shortcut insertion never sends Enter.
 
 ### Version and alerts
 

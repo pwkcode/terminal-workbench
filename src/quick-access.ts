@@ -6,6 +6,7 @@ interface Actions {
   open: (cwd: string) => void;
   resume: () => void;
 }
+const claudeCommand = "claude --dangerously-skip-permissions";
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 export function projectPath(value: string, mac: boolean) {
   return value.length <= 4096 && !unsafeText.test(value) && (mac ? value.startsWith("/") :
@@ -92,7 +93,7 @@ export function setupQuickAccess(mac: boolean, actions: Actions) {
     example.hidden = folder;
     const updateRisk = () => { risk.hidden = folder || !value.value.includes("--dangerously-skip-permissions"); };
     value.oninput = updateRisk;
-    example.onclick = () => { value.value = "claude --dangerously-skip-permissions"; updateRisk(); value.focus(); };
+    example.onclick = () => { value.value = claudeCommand; updateRisk(); value.focus(); };
     updateRisk();
     remove.hidden = !current;
     remove.onclick = () => commit(entries.filter(item => item !== current));
@@ -123,7 +124,9 @@ export function setupQuickAccess(mac: boolean, actions: Actions) {
   document.querySelector<HTMLButtonElement>("#quick-cancel")!.onclick = () => dialog.close();
   document.querySelector<HTMLButtonElement>("#add-favorite")!.onclick = () => show("project");
   document.querySelector<HTMLButtonElement>("#add-command")!.onclick = () => show("command");
-  document.querySelector<HTMLButtonElement>("#new-claude")!.onclick = () => actions.insert("claude");
+  const claude = document.querySelector<HTMLButtonElement>("#new-claude")!;
+  claude.title = `Insert ${claudeCommand} without pressing Enter. Skips Claude permission prompts.`;
+  claude.onclick = () => actions.insert(claudeCommand);
   document.querySelector<HTMLButtonElement>("#resume-claude")!.onclick = actions.resume;
   panel.hidden = false;
   render();

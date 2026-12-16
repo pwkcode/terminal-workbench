@@ -240,6 +240,12 @@ with sync_playwright() as playwright:
         lookup = "name => JSON.parse(sessionStorage.getItem('mock-rooms')).find(r => r.name === name)"
         saved = page.evaluate(lookup, room_name)
         host_id = saved["host_id"]
+        claude = page.get_by_role("button", name="Claude", exact=True)
+        claude.click()
+        page.wait_for_function("writes.length >= 3")
+        assert page.evaluate("writes.slice(2)") == [
+            {"id": host_id, "data": "claude --dangerously-skip-permissions"}
+        ]
         link(host_id.split("-")[-1], ids[0], "Late title", folder)
         page.get_by_role("button", name="Actions for " + room_name).click()
         page.locator("#archive-session").click()
@@ -253,6 +259,9 @@ with sync_playwright() as playwright:
         page.locator("#archive-results button").get_by_text(room_name, exact=True).click()
         expect(page.locator(".profile")).to_have_text(room_name)
         expect(page.locator(".mode")).to_have_text("Shell stopped")
+        claude.click()
+        expect(page.locator(".mode")).to_have_text("Open a shell before inserting a shortcut.")
+        assert page.evaluate("writes.length") == 3
         assert page.evaluate("starts.length") == 1
         page.get_by_role("button", name="Resume Conversation", exact=True).click()
         expect(page.locator(".mode")).to_have_text("Local session")
