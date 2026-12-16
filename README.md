@@ -36,7 +36,7 @@ to start a fresh process.
 | Split or unsplit | Ctrl+Shift+D | Cmd+D |
 | Find in terminal output | Ctrl+Shift+F | Cmd+F |
 
-### Version 0.2.3 on the development branch
+### Quick access and Claude Code
 
 **Quick access** is below the session list. Click the star to save the current
 project or edit its absolute path. Click a project to insert a quoted directory
@@ -76,19 +76,20 @@ timestamp while waiting and never uses terminal text to run commands. Custom
 prompts that replace the hooks can prevent tracking. Archived sessions and
 commands running inside a nested interactive program have no separate alerts.
 
-The ZIP in the repository root is the previous 0.2.1 test build. Build this
-branch from source to try 0.2.2.
+## Downloads
+
+Get the latest packages and SHA256SUMS.txt from
+[GitHub Releases](https://github.com/pwkcode/terminal-workbench/releases/latest).
+The ZIP in the repository root is an older test build.
+
+On Windows x64, run `Terminal-Workbench-Windows-x64.exe` with Microsoft Edge
+WebView2 installed. The standalone EXE is unsigned.
 
 ## Run on macOS
 
-For the prepared macOS 13+ build, copy
-`Terminal-Workbench-macOS-universal.zip` from the project root
-to a Mac, expand it there, and open **Terminal Workbench.app**. The ZIP preserves
-the executable permission. This local test build is ad-hoc signed and has no
-Apple notarization.
-
-The checked-in ZIP is an older package. To try the Finder and Mac CLI changes,
-build or update from the source branch instead of reusing the ZIP.
+On macOS 13 or later, extract `Terminal-Workbench-macOS-universal.zip` and
+open **Terminal Workbench.app**. The app supports Apple Silicon and Intel.
+It is ad-hoc signed and has no Apple notarization.
 
 ### Update a Mac install from Git
 
