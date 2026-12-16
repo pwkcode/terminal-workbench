@@ -1,0 +1,239 @@
+name: Publish Terminal Workbench v0.2.4
+on:
+  push:
+    branches: [codex/release-v0.2.4]
+    paths: [.github/workflows/publish-v0.2.4.yml]
+permissions:
+  contents: read
+concurrency:
+  group: publish-terminal-workbench-v0.2.4
+  cancel-in-progress: false
+env:
+  SOURCE: '66567f4f8b1333637b018d464be866c72d544e1d'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_LTO: 'thin'
+  CARGO_TERM_COLOR: never
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify source and install frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(node -p "require('./package.json').version")" = 0.2.4
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = 0.2.4
+          npm ci
+          mkdir -p output
+      - name: Build and verify standalone Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          npm.cmd run tauri build -- --target x86_64-pc-windows-msvc --no-bundle
+          if ($LASTEXITCODE) { throw "Build failed" }
+          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+          if ($LASTEXITCODE) { throw "Lockfile changed" }
+          $exe = Get-Item src-tauri/target/x86_64-pc-windows-msvc/release/terminal-workbench.exe
+          if ($exe.VersionInfo.ProductVersion -ne '0.2.4') { throw "Incorrect product version" }
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $pe = [BitConverter]::ToInt32($bytes,60)
+          if ([BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664) { throw "Expected x64" }
+          Copy-Item -LiteralPath $exe.FullName -Destination output/Terminal-Workbench-Windows-x64.exe
+      - name: Exercise Claude hook in the packaged EXE
+        timeout-minutes: 3
+        shell: bash
+        env:
+          PACKAGED_EXE: output/Terminal-Workbench-Windows-x64.exe
+        run: |
+          python - <<'PY'
+          import os, pathlib
+          path = pathlib.Path("tests/claude-host.py")
+          source = path.read_text(encoding="utf-8")
+          start = source.index('    exe = Path("src-tauri/target/debug")')
+          end = source.index("\n", start)
+          source = source[:start] + '    exe = Path(os.environ["PACKAGED_EXE"]).resolve(strict=True)' + source[end:]
+          exec(compile(source, str(path), "exec"), {"__file__": str(path.resolve()), "__name__": "__main__"})
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-verified
+          path: output/Terminal-Workbench-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify source and install frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(node -p "require('./package.json').version")" = 0.2.4
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = 0.2.4
+          npm ci
+          mkdir -p output
+      - name: Build macOS slice
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          target="$ARCH-apple-darwin"
+          rustup target add "$target"
+          if [ "$ARCH" = x86_64 ]; then
+            npm run tauri build -- --target "$target" --bundles app
+            app="src-tauri/target/$target/release/bundle/macos/terminal-workbench.app"
+            ditto -c -k --keepParent "$app" output/bundle.zip
+          else
+            npm run tauri build -- --target "$target" --no-bundle
+            cp "src-tauri/target/$target/release/terminal-workbench" output/arm64
+            lipo output/arm64 -verify_arch arm64
+          fi
+          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-${{ matrix.arch }}
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
+  universal:
+    needs: mac
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: mac-*
+          merge-multiple: true
+          path: slices
+      - name: Combine, ad-hoc sign and verify both architectures after unpacking
+        run: |
+          set -euo pipefail
+          mkdir -p stage output verify
+          ditto -x -k slices/bundle.zip stage
+          app="stage/Terminal Workbench.app"
+          mv stage/terminal-workbench.app "$app"
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = com.pwkcode.terminalworkbench
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = 0.2.4
+          binary="$(plutil -extract CFBundleExecutable raw -o - "$plist")"
+          exe="$app/Contents/MacOS/$binary"
+          lipo -create "$exe" slices/arm64 -output stage/universal
+          mv stage/universal "$exe"
+          chmod 755 "$exe"
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict "$app"
+          zip=output/Terminal-Workbench-macOS-universal.zip
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          ditto -x -k "$zip" verify
+          extracted="verify/Terminal Workbench.app"
+          final="$extracted/Contents/MacOS/$binary"
+          test -x "$final"
+          lipo "$final" -verify_arch arm64 x86_64
+          lipo -info "$final"
+          codesign --verify --deep --strict "$extracted"
+          cmp "$exe" "$final"
+          echo "PACKAGED_EXE=$final" >> "$GITHUB_ENV"
+      - name: Exercise Claude hook in the extracted app
+        timeout-minutes: 3
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          path = pathlib.Path("tests/claude-host.py")
+          source = path.read_text(encoding="utf-8")
+          start = source.index('    exe = Path("src-tauri/target/debug")')
+          end = source.index("\n", start)
+          source = source[:start] + '    exe = Path(os.environ["PACKAGED_EXE"]).resolve(strict=True)' + source[end:]
+          exec(compile(source, str(path), "exec"), {"__file__": str(path.resolve()), "__name__": "__main__"})
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-verified
+          path: output/Terminal-Workbench-macOS-universal.zip
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: [windows, universal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: '*-verified'
+          merge-multiple: true
+          path: verified
+      - name: Publish verified v0.2.4 packages and verify downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          checks="$(gh api "repos/$GH_REPO/actions/runs/49820757626" --jq '[.head_sha, .conclusion] | join(" ")')"
+          test "$checks" = "$SOURCE success"
+          tag=v0.2.4
+          mac=Terminal-Workbench-macOS-universal.zip
+          win=Terminal-Workbench-Windows-x64.exe
+          test -s "verified/$mac"
+          test -s "verified/$win"
+          (cd verified && sha256sum "$mac" "$win" | tee SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Release already exists"; exit 1; fi
+          cat >notes.md <<'NOTES'
+          ## Terminal Workbench 0.2.4
+
+          Download the **Windows x64 EXE** or **macOS Universal ZIP** under Assets. The ZIP in the source tree is an older test build.
+
+          ### Changes in v0.2.4
+
+          - **Archive stops the shell and its jobs immediately**, including Claude Code. Save your work before archiving. The room keeps its name, project and latest linked conversation.
+          - **Restore** from Find sessions → Archived, then choose **Resume Conversation** to continue that chat from local Claude history. Choose **Reopen Shell** for a fresh prompt. Closing the app normally still leaves live shells running.
+          - **Claude** now inserts `claude --dangerously-skip-permissions` in the selected shell and waits for Enter. This skips Claude permission prompts. Use it only in a trusted, isolated environment. Type `claude` for normal permission checks. The Resume shortcut is unchanged.
+
+          ### Installation
+
+          - **Windows x64** — Run the standalone EXE with Microsoft Edge WebView2 installed. The EXE is unsigned.
+          - **macOS 13+** — Extract the ZIP and open Terminal Workbench.app. The app supports Apple Silicon and Intel. It is ad-hoc signed and has no Apple notarization.
+          - **Claude Code** — Install and sign in to the Claude CLI separately. Start a new shell for automatic linking after upgrading from older versions.
+
+          [Desktop checks](https://github.com/pwkcode/terminal-workbench/actions/runs/49820757626) cover shell behavior and the UI. The packaged apps were tested with a simulated Claude CLI. Live account testing is still open. Verify downloads with SHA256SUMS.txt.
+
+          Built from [66567f4](https://github.com/pwkcode/terminal-workbench/commit/66567f4f8b1333637b018d464be866c72d544e1d).
+          NOTES
+          gh release create "$tag" "verified/$mac" "verified/$win" verified/SHA256SUMS.txt \
+            --target "$SOURCE" --title "Terminal Workbench v0.2.4" --notes-file notes.md --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha')" = "$SOURCE"
+          gh release download "$tag" --dir check --pattern 'Terminal-Workbench-*' --pattern SHA256SUMS.txt
+          cmp verified/SHA256SUMS.txt check/SHA256SUMS.txt
+          (cd check && sha256sum --check SHA256SUMS.txt)
+          gh release view "$tag" --json url,isDraft,isPrerelease,assets
