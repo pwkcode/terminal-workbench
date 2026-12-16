@@ -51,6 +51,7 @@ interface SessionView {
   reopen: HTMLButtonElement;
   badge: HTMLElement;
   saving?: boolean;
+  archiving?: boolean;
   linkTitle?: string;
   syncAfterSave?: boolean;
   linkCheck?: number;
@@ -80,7 +81,8 @@ function showSessionMenu(view: SessionView, last = false) {
   dismissSessionMenu();
   menuView = view;
   if (!view.room || view.saving) { dismissSessionMenu(); return; }
-  renameItem.hidden = archiveItem.hidden = false;
+  renameItem.hidden = false;
+  archiveItem.hidden = keeperScanFailed && !view.id;
   linkItem.hidden = false;
   closeItem.hidden = !view.id;
   deleteItem.hidden = Boolean(view.id) || keeperScanFailed;
@@ -146,20 +148,15 @@ renameItem.onclick = () => {
     reveal(view);
   });
 };
-archiveItem.onclick = async () => {
+archiveItem.onclick = () => {
   const view = menuView;
   dismissSessionMenu();
-  if (!view?.room) return;
-  try {
-    await saveRoom(view, { archived: true });
-    hideView(view);
-    if (document.activeElement === document.body) active?.renderer?.terminal.focus();
-  } catch (error) { setStatus(view, `Archive failed: ${error}`); }
+  if (view) void endSession(view, "archive");
 };
 closeItem.onclick = () => {
   const view = menuView;
   dismissSessionMenu(true);
-  if (view) void endSession(view);
+  if (view) void endSession(view, "stop");
 };
 
 const claudeDialog = document.querySelector<HTMLDialogElement>("#claude-dialog")!;
@@ -269,12 +266,13 @@ function hasCustomName(room: Room) {
   return room.custom_name ?? room.name !== shell + " " + room.number;
 }
 
-async function syncClaude(view: SessionView) {
+async function syncClaude(view: SessionView, finalRead = false) {
   const id = view.room?.host_id;
   if (!id || view.room?.deleted) return;
   const check = view.linkCheck = (view.linkCheck ?? 0) + 1;
   try {
     const link = await invoke<ClaudeBinding | null>("claude_binding", { id });
+    if (view.archiving && !finalRead) return;
     if (!link || check !== view.linkCheck || view.room?.host_id !== id || view.room.deleted || !views.includes(view)) return;
     if (view.saving) { view.syncAfterSave = true; return; }
     const original = view.room;
@@ -292,6 +290,7 @@ async function syncClaude(view: SessionView) {
     view.linkTitle = title;
     updateLabel(view, name);
   } catch (error) {
+    if (finalRead) throw error;
     if (view.room?.host_id === id) setStatus(view, "Could not sync Claude link: " + String(error));
   }
 }
@@ -604,21 +603,42 @@ function markStopped(view: SessionView, id: string) {
   renderLayout();
 }
 
-async function endSession(view: SessionView) {
+async function endSession(view: SessionView, action: "stop" | "archive") {
   const id = view.id;
   const renderer = view.renderer;
-  if (!id || !renderer || view.actions.disabled) return;
-  view.actions.disabled = true;
-  renderer.terminal.options.disableStdin = true;
-  setStatus(view, "Stopping shell…");
+  if (!view.room || view.actions.disabled || view.saving || view.row.hidden) return;
+  if (!id && (action === "stop" || keeperScanFailed)) return;
+  view.archiving = action === "archive";
+  view.actions.disabled = view.resume.disabled = view.reopen.disabled = true;
   try {
-    await invoke("close_session", { id });
-    markStopped(view, id);
-    if (active === view) (view.resume.hidden ? view.reopen : view.resume).focus();
+    if (id) {
+      if (renderer) renderer.terminal.options.disableStdin = true;
+      setStatus(view, "Stopping shell…");
+      await invoke("close_session", { id });
+      markStopped(view, id);
+    }
+    if (action === "archive") {
+      // The last SessionStart event may still be queued when the PTY closes.
+      // Keep host_id for the saved binding and working directory.
+      await syncClaude(view, true);
+      await saveRoom(view, { archived: true });
+      setStatus(view, "Shell stopped");
+      hideView(view);
+      if (document.activeElement === document.body) active?.renderer?.terminal.focus();
+    }
   } catch (error) {
-    if (view.id === id) renderer.terminal.options.disableStdin = false;
-    setStatus(view, `Stop failed: ${error}`);
-  } finally { view.actions.disabled = false; }
+    if (id && view.id === id && renderer && view.renderer === renderer) {
+      renderer.terminal.options.disableStdin = false;
+    }
+    setStatus(view, `${action === "archive" ? "Archive" : "Stop"} failed: ${error}`);
+  } finally {
+    view.archiving = false;
+    view.actions.disabled = false;
+    view.resume.disabled = view.reopen.disabled = keeperScanFailed;
+    if (!view.id && !view.row.hidden && active === view) {
+      (view.resume.hidden ? view.reopen : view.resume).focus();
+    }
+  }
 }
 
 function removeView(view: SessionView) {
@@ -679,7 +699,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
       if (view.id !== id || view.renderer !== renderer) return;
       const frame = new DataView(bytes);
       const flags = frame.getUint8(0);
-      if (flags & 4) void syncClaude(view);
+      if ((flags & 4) && !view.archiving) void syncClaude(view);
       const cols = frame.getUint16(1, true);
       const rows = frame.getUint16(3, true);
       cursor = Number(frame.getBigUint64(5, true));
@@ -711,7 +731,7 @@ async function receive(view: SessionView, id: string, fresh: boolean) {
         markStopped(view, id);
         return;
       }
-      if (!connected) {
+      if (!connected && !view.archiving) {
         connectResize(view, id, { cols, rows });
         renderer.terminal.options.disableStdin = false;
         renderer.terminal.options.cursorBlink = true;
@@ -829,8 +849,9 @@ async function activateRoom(room: Room) {
   const view = views.find(item => item.room?.id === room.id);
   if (!view?.room) return;
   if (view.room.archived) {
-    const live = await invoke<SessionInfo[]>("begin_workspace");
-    const info = live.find(item => item.id === view.room?.host_id);
+    // Only older archives can still have a running host.
+    const live = view.id ? await invoke<SessionInfo[]>("begin_workspace") : [];
+    const info = live.find(item => item.id === view.id);
     await saveRoom(view, { archived: false });
     view.row.hidden = false;
     void syncClaude(view);
@@ -879,7 +900,7 @@ function roomFor(info: SessionInfo, migrate = false): Room {
 async function openSession(options: {cwd?: string; pairWith?: SessionView; dialog?: boolean; roomView?: SessionView; resume?: boolean} = {}) {
   if (opening || add.disabled) return;
   const reopening = options.roomView;
-  if (reopening && (keeperScanFailed || !reopening.room || reopening.id || reopening.saving || reopening.row.hidden)) return;
+  if (reopening && (keeperScanFailed || !reopening.room || reopening.id || reopening.actions.disabled || reopening.saving || reopening.row.hidden)) return;
   const initial = reopening ?? options.pairWith ?? active;
   const cwd = options.cwd ?? reopening?.room?.cwd ?? undefined;
   const claudeId = options.resume ? reopening?.room?.claude_id : undefined;

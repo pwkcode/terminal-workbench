@@ -229,5 +229,36 @@ with sync_playwright() as playwright:
         page.get_by_role("button", name="Edit My project").click()
         page.locator("#quick-delete").click()
         expect(page.locator(".quick-project")).to_have_count(0)
+
+        # A new SessionStart was saved just before Archive, without a read notification.
+        room_name = platform + " archive test"
+        page.locator(".session-row.active .session-actions").click()
+        page.locator("#rename-session").click()
+        page.locator("#session-name").fill(room_name)
+        page.locator("#rename-form .primary").click()
+        expect(page.locator(".profile")).to_have_text(room_name)
+        lookup = "name => JSON.parse(sessionStorage.getItem('mock-rooms')).find(r => r.name === name)"
+        saved = page.evaluate(lookup, room_name)
+        host_id = saved["host_id"]
+        link(host_id.split("-")[-1], ids[0], "Late title", folder)
+        page.get_by_role("button", name="Actions for " + room_name).click()
+        page.locator("#archive-session").click()
+        expect(page.get_by_title(room_name, exact=True)).to_be_hidden()
+        assert page.evaluate("closedSessions") == [host_id]
+        archived = page.evaluate(lookup, room_name)
+        assert archived["archived"] and archived["id"] == saved["id"]
+        assert archived["claude_id"] == ids[0] and archived["cwd"] == folder
+        page.locator("#find-archived").click()
+        page.locator("#search-archived").click()
+        page.locator("#archive-results button").get_by_text(room_name, exact=True).click()
+        expect(page.locator(".profile")).to_have_text(room_name)
+        expect(page.locator(".mode")).to_have_text("Shell stopped")
+        assert page.evaluate("starts.length") == 1
+        page.get_by_role("button", name="Resume Conversation", exact=True).click()
+        expect(page.locator(".mode")).to_have_text("Local session")
+        assert page.evaluate("starts.map(a => [a.cwd, a.claudeId])") == [[folder, None], [folder, ids[0]]]
+        resumed = page.evaluate(lookup, room_name)
+        assert resumed["id"] == saved["id"] and resumed["host_id"] != host_id and not resumed["archived"]
+    print("PASS: Archive stops the selected shell, captures the last Claude link and resumes the renamed room on zsh and PowerShell")
     assert not errors, errors
     print("PASS: exact Claude links, manual names, quick access, literal project paths and no implicit Enter")

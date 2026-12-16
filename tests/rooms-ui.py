@@ -45,6 +45,7 @@ bootstrap = r"""(() => {
          unreadable_count: localStorage.getItem("mock-damaged") ? 1 : 0,
        };
        case "save_room": {
+         if (window.failArchive && args.room.archived) throw Error("archive write refused");
          const data=state(diskKey,[]);
          set(diskKey, [...data.filter(r=>r.id!==args.room.id), structuredClone(args.room)].sort((a,b)=>a.number-b.number));
          return;
@@ -52,7 +53,9 @@ bootstrap = r"""(() => {
        case "shell_name": return "zsh";
        case "claude_binding": return null;
        case "session_cwd": return "/tmp/project";
-       case "close_session": set(liveKey, list().filter(s=>s.id!==args.id)); return;
+       case "close_session":
+         if (window.failClose) throw Error("close refused");
+         set(liveKey, list().filter(s=>s.id!==args.id)); return;
        case "open_session": {
          const room = {id:crypto.randomUUID(),number: list().length+1,start_dir:args.cwd};
          set(liveKey,[...list(),room]); return room;
@@ -132,11 +135,32 @@ with sync_playwright() as p:
         page.locator("#claude-id").fill(session_id)
         page.get_by_role("button", name="Link", exact=True).click()
         expect(page.locator("#claude-dialog")).to_be_hidden()
+    # A failed close must leave the shell accessible and the catalog unchanged.
+    disk = "JSON.parse(localStorage.getItem('mock-rooms'))"
+    original = page.evaluate(disk)
+    page.evaluate("window.failClose = true")
+    first.click()
+    page.locator("#archive-session").click()
+    expect(page.locator(".mode")).to_contain_text("Archive failed")
+    expect(first).to_be_enabled()
+    expect(page.locator(".xterm")).to_have_count(2)
+    assert page.evaluate(disk) == original
+    page.evaluate("() => { window.failClose = false; window.failArchive = true; window.calls = []; }")
+
+    # Closing a background shell succeeds even when the archive write fails.
+    second.click()
+    page.locator("#archive-session").click()
+    expect(second).to_be_enabled()
+    expect(page.locator(".xterm")).to_have_count(1)
+    assert page.evaluate(disk) == original
+    assert page.evaluate("JSON.parse(localStorage.getItem('mock-hosts')).map(s=>s.id)") == [original[0]["host_id"]]
+    page.evaluate("window.failArchive = false")
     second.click()
     page.get_by_role("menuitem", name="Archive", exact=True).click()
     expect(second).to_be_hidden()
-    expect(page.locator(".xterm")).to_have_count(1)
-    page.evaluate("stopAll()")
+    assert page.evaluate("calls.filter(c=>c.cmd==='close_session').map(c=>c.args.id)") == [original[1]["host_id"]]
+    assert page.evaluate(disk) == [original[0], dict(original[1], archived=True)]
+    expect(page.locator(".profile")).to_have_text("งานหลัก")
     # Simulate relaunch with new WebView state and no keepers left, keeping only disk records.
     page.evaluate("""() => { const disk=localStorage.getItem("mock-rooms");
             localStorage.clear(); localStorage.setItem("mock-rooms", disk); stopAll(); }""")
@@ -162,6 +186,7 @@ with sync_playwright() as p:
     page.locator("#archive-results button").get_by_text("zsh 2", exact=True).click()
     expect(second).to_be_visible()
     expect(page.locator(".profile")).to_have_text("zsh 2")
+    assert page.evaluate("calls.filter(x=>x.cmd==='open_session').length") == 1
     page.get_by_role("button", name="Resume Conversation", exact=True).click()
     expect(page.get_by_text("Connecting…", exact=True)).to_be_visible()
     assert page.evaluate("calls.filter(x=>x.cmd==='open_session').map(x=>x.args.claudeId)") == list(ids)

@@ -1,9 +1,11 @@
 """Exercise a real local PTY, the shell wrapper and the native hook with a fake CLI."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,35 @@ import time
 import uuid
 
 windows = os.name == "nt"
+
+
+def lock_cli(file):
+    # The OS releases this lock when the fixture process exits.
+    if windows:
+        import msvcrt
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def close_host(endpoint):
+    # Send the same local Close request used by close_session, only to this test host.
+    key = uuid.UUID(endpoint["info"]["id"]).hex
+    with ExitStack() as stack:
+        if windows:
+            stream = stack.enter_context(open(r"\\.\pipe\terminal-workbench-v1-" + key, "r+b", buffering=0))
+        else:
+            client = stack.enter_context(socket.socket(socket.AF_UNIX))
+            client.settimeout(15)
+            client.connect("/tmp/terminal-workbench-" + key + ".sock")
+            stream = stack.enter_context(client.makefile("rwb", buffering=0))
+        request = json.dumps({"token": endpoint["token"], "op": "Close"}).encode()
+        stream.write(len(request).to_bytes(4, "little") + request)
+        # A successful Close has status 0 and a zero-length payload.
+        for _ in range(5):
+            assert stream.read(1) == b"\0", "Session close failed"
+        stream.write(b"\1")
 
 
 def fake_claude():
@@ -29,7 +60,10 @@ def fake_claude():
         launch = ["/bin/bash", "-c", command]
     data = {"session_id": args[1], "session_title": "งานทดสอบ", "cwd": str(Path.cwd()),
             "source": "resume", "hook_event_name": "SessionStart"}
-    subprocess.run(launch, input=json.dumps(data).encode(), check=True, timeout=10)
+    with (root / "cli.lock").open("w+b") as lock:
+        lock_cli(lock)
+        subprocess.run(launch, input=json.dumps(data).encode(), check=True, timeout=10)
+        time.sleep(45)  # Stay active until the host closes the shell and its jobs.
 
 
 def exercise(root):
@@ -66,9 +100,19 @@ def exercise(root):
         assert data["id"] == chat and data["title"] == "งานทดสอบ"
         assert Path(data["cwd"]).samefile(project)
         print("PASS: shell wrapper resumed exact UUID and local hook returned title and directory")
+        with (root / "cli.lock").open("r+b") as lock:
+            try:
+                lock_cli(lock)
+            except (BlockingIOError, PermissionError):
+                pass
+            else:
+                raise AssertionError("Fixture CLI exited before Close")
+            close_host(response["Ok"])
+            assert process.wait(timeout=15) == 0
+            lock_cli(lock)
+        assert json.loads(record.read_text(encoding="utf-8")) == data
+        print("PASS: Close ended the running fixture CLI and host, preserving the Claude binding")
     finally:
-        if (root / "args").exists():
-            time.sleep(0.4)  # let the CLI leave its project directory
         # Only this fixture's host owns the test PTY and the child job.
         if process.poll() is None:
             process.terminate()

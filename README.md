@@ -15,10 +15,16 @@ Click a group heading to collapse it. A blue dot indicates new output in a
 background session. Use the footer controls to adjust text size or click the
 size to reset it to 14 px.
 
-**⋮ → Archive** hides the room and leaves its shell running. Open the sidebar
-magnifier and select **Archived** to search by room name or original shell
-label. Selecting a result restores it. **Stop Shell** ends the session and
-its jobs. The room remains available until you choose **Delete Room…**.
+**⋮ → Archive** immediately stops the room's shell and its jobs, including
+Claude Code. It then hides the room while keeping its name, settings and
+Claude link. To restore it, open the sidebar magnifier, select **Archived**
+and click the room. Choose **Resume Conversation** to resume the linked
+chat from local Claude history in its project folder, or **Reopen Shell**
+to start a fresh shell. Restoring alone launches nothing. Running commands
+and shell variables do not survive Archive.
+
+**Stop Shell** ends the same jobs and leaves the room in the sidebar.
+**Delete Room…** removes a stopped room.
 
 Live sessions last until the shell or its host process exits. Signing out of the
 OS or restarting the computer ends them. Use **Reopen Shell** in a saved room
@@ -254,7 +260,7 @@ In the Windows WebView two live shells retained separate variables and scrollbac
 Closing an inactive shell during continuous output left its sibling usable.
 Opening from the empty list, Ctrl+C and resize also passed.
 
-## Archive verification
+## Earlier archive checks (through v0.2.3)
 
 On Windows, the desktop test renamed a live shell using Thai and English,
 archived both test sessions, quit the app and reopened it with an empty sidebar.
